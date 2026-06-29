@@ -1,6 +1,32 @@
 import type { FurnitureDef } from '../furnitureTypes';
+
 export const woodenChair1: FurnitureDef = {
-  id:'wooden_chair_1', name:'Wooden Chair', category:'chairs',
-  spritePath:'/assets/hq/furniture/chairs/wooden-chair-1.png', previewPath:'/assets/hq/furniture/chairs/wooden-chair-1.png',
-  w:32, h:40, solid:true, collisionFromCenter:{x:-12,y:-8,w:24,h:20}, price:150, placement:'indoor', description:'A simple wooden chair.'
+  id: 'wooden_chair_1',
+  name: 'Wooden Chair',
+  category: 'chairs',
+
+  sprites: {
+    south: '/assets/hq/furniture/chairs/wooden-chair-1-south.png',
+    west: '/assets/hq/furniture/chairs/wooden-chair-1-west.png',
+    north: '/assets/hq/furniture/chairs/wooden-chair-1-north.png',
+    east: '/assets/hq/furniture/chairs/wooden-chair-1-east.png'
+  },
+
+  previewPath: '/assets/hq/furniture/chairs/wooden-chair-1-south.png',
+
+  w: 32,
+  h: 40,
+
+  solid: true,
+
+  collisions: {
+    south: { x: -12, y: -8, w: 24, h: 20 },
+    north: { x: -12, y: -8, w: 24, h: 20 },
+    west: { x: -14, y: -8, w: 28, h: 20 },
+    east: { x: -14, y: -8, w: 28, h: 20 }
+  },
+
+  price: 150,
+  placement: 'indoor',
+  description: 'A simple wooden chair.'
 };

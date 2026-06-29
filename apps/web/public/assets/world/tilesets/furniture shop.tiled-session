@@ -1,0 +1,40 @@
+{
+    "activeFile": "",
+    "expandedProjectPaths": [
+    ],
+    "fileStates": {
+        "city-tiles32.tsx": {
+            "scaleInDock": 0.5,
+            "scaleInEditor": 0.5
+        },
+        "city-tiles32x32.tsx": {
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "roguelikeIndoor_transparent.tsx": {
+            "scaleInDock": 1.5,
+            "scaleInEditor": 1
+        }
+    },
+    "last.imagePath": "//wsl.localhost/Ubuntu-20.04/root/pixiJS/cardworld/cardworld/apps/web/public/assets/world/tilesets",
+    "map.height": 1,
+    "map.tileHeight": 16,
+    "map.tileWidth": 16,
+    "map.width": 1,
+    "openFiles": [
+        "city-tiles32x32.tsx"
+    ],
+    "project": "furniture shop.tiled-project",
+    "recentFiles": [
+        "roguelikeIndoor_transparent.tsx",
+        "city-tiles32x32.tsx",
+        "city-tiles32.tsx"
+    ],
+    "tileset.lastUsedFormat": "tsx",
+    "tileset.margin": 0,
+    "tileset.spacing": 1,
+    "tileset.tileSize": {
+        "height": 16,
+        "width": 16
+    }
+}

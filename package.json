@@ -14,6 +14,7 @@
   "dependencies": {
     "@pixi/devtools": "^2.0.1",
     "pixi-tiledmap": "^2.8.4",
-    "pixi.js": "^8.19.0"
+    "pixi.js": "^8.19.0",
+    "tiled": "^0.3.0"
   }
 }
