@@ -1,6 +1,7 @@
 import {
   Assets,
   Container,
+  Graphics,
   Rectangle,
   Sprite,
   Text,
@@ -36,19 +37,19 @@ interface AvatarLayerRequest {
 
 const AVATAR_MANIFEST_PATH = '/assets/avatar/manifests/avatar-parts.json';
 
-// Change this to 2 if you want the player large again.
-// Use 1 if you want the player closer to the NPC size.
+// NPC-style avatar sizing.
+// NPC sprites in PixiGame are anchored at (0.5, 1), so the local origin is the feet.
 const AVATAR_RENDER_SCALE = 1;
-
-// Base sprites are 32x48.
-// The local container pivot is at the avatar feet/base position.
 const AVATAR_FRAME_WIDTH = 32;
 const AVATAR_FRAME_HEIGHT = 48;
-const AVATAR_FEET_Y = 24;
 
-// Move the name label above the visible avatar.
-// At scale 1, visible top is around -24, so -36 is safer.
-const NAME_LABEL_Y = -(AVATAR_FEET_Y * AVATAR_RENDER_SCALE) - 10;
+// Match the NPC label behavior: label sits just above the sprite.
+const NAME_LABEL_Y = -(AVATAR_FRAME_HEIGHT * AVATAR_RENDER_SCALE) - 4;
+
+// Stronger NPC-like ground shadow beneath the avatar feet.
+const SHADOW_RADIUS_X = 10;
+const SHADOW_RADIUS_Y = 5;
+const SHADOW_ALPHA = 0.10;
 
 let manifestPromise: Promise<AvatarPartsManifest> | null = null;
 
@@ -77,6 +78,7 @@ export class AvatarSprite extends Container {
   private moving = false;
   private direction: Direction = 'down';
 
+  private shadow = new Graphics();
   private layerContainer = new Container();
   private nameLabel: Text;
 
@@ -90,11 +92,16 @@ export class AvatarSprite extends Container {
     this.avatar = normalizeAvatarLoadout(avatar);
     this.avatarKey = avatarKey(this.avatar);
 
+    this.drawShadow();
+
+    // NPC-style anchoring:
+    // The avatar's local origin is now the feet, exactly like Sprite.anchor.set(0.5, 1).
+    // This makes the player visually line up with NPCs and furniture placement better.
     this.layerContainer.scale.set(AVATAR_RENDER_SCALE);
-    this.layerContainer.pivot.set(AVATAR_FRAME_WIDTH / 2, AVATAR_FEET_Y);
+    this.layerContainer.pivot.set(AVATAR_FRAME_WIDTH / 2, AVATAR_FRAME_HEIGHT);
 
     this.nameLabel = new Text({
-      text: displayName,
+      text: displayName?.trim() || 'Orange',
       style: {
         fill: 0xffffff,
         fontSize: 11,
@@ -108,7 +115,9 @@ export class AvatarSprite extends Container {
     this.nameLabel.anchor.set(0.5, 1);
     this.nameLabel.y = NAME_LABEL_Y;
 
-    this.addChild(this.layerContainer, this.nameLabel);
+    // Render order:
+    // shadow -> avatar layers -> name label
+    this.addChild(this.shadow, this.layerContainer, this.nameLabel);
 
     void this.setAvatar(this.avatar);
   }
@@ -119,7 +128,6 @@ export class AvatarSprite extends Container {
 
     const manifest = await loadManifest();
     const layerRequests = this.getLayerRequests();
-
     const nextLayers: AvatarLayer[] = [];
 
     for (const request of layerRequests) {
@@ -127,10 +135,15 @@ export class AvatarSprite extends Container {
       if (!part) continue;
 
       const texture = await Assets.load<Texture>(part.path);
+      const sprite = new Sprite(texture);
+
+      // Keep each layer behaving like a normal NPC-sized sprite frame.
+      sprite.x = 0;
+      sprite.y = 0;
 
       nextLayers.push({
         base: texture,
-        sprite: new Sprite(texture)
+        sprite
       });
     }
 
@@ -166,9 +179,18 @@ export class AvatarSprite extends Container {
     void loadManifest().then((manifest) => {
       const animation = this.getCurrentAnimation(manifest);
       const frameIndex = Math.floor(this.elapsedSeconds * animation.fps) % animation.frames;
-
       this.applyFrame(frameIndex, manifest);
     });
+  }
+
+  private drawShadow(): void {
+    this.shadow.clear();
+
+    // Use the same local origin as NPCs: x/y is the feet position.
+    // A small oval at y=0 reads as a natural floor shadow.
+    this.shadow
+      .ellipse(0, -5, SHADOW_RADIUS_X, SHADOW_RADIUS_Y)
+      .fill(0x000000, SHADOW_ALPHA);
   }
 
   private getLayerRequests(): AvatarLayerRequest[] {
