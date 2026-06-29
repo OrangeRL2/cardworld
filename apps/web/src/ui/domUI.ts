@@ -10,6 +10,7 @@ import type {
   ProgressPatch
 } from '../types/shared';
 import { normalizeAvatarLoadout, normalizeProfile } from '../types/shared';
+import { DialogueManager } from '../world/managers/DialogueManager';
 
 const root = document.querySelector<HTMLDivElement>('#ui-root');
 if (!root) throw new Error('Missing #ui-root');
@@ -495,34 +496,13 @@ function renderBinder(content: HTMLElement, cards: CardStack[]): void {
 export async function handleNpcInteraction(npc: NpcDef): Promise<void> {
   if (!profileState || dialogueOpen) return;
 
-  const flags = profileState.progressFlags;
-  let lines: string[] = [];
-  let patch: ProgressPatch = { addFlags: [npc.flag] };
+  const result = DialogueManager.getNpcDialogue(npc, {
+    flags: profileState.progressFlags,
+    keyItems: profileState.keyItems
+  });
 
-  if (npc.id === 'achan') {
-    if (!flags.includes('talked_to_achan_intro')) {
-      lines = ['Welcome to Town Square!', 'Visit the Card Shop, Arcade, Furniture Shop, and Armor Shop.', 'The guides inside each facility will explain what you can do there.'];
-    } else if (questComplete(flags) && !profileState.keyItems.includes('hq_recommendation_letter')) {
-      lines = ['You visited all of the town facilities. Excellent work!', 'Please take this HQ Recommendation Letter.'];
-      patch = { addFlags: ['completed_town_tour'], addKeyItems: ['hq_recommendation_letter'] };
-    } else {
-      lines = [questComplete(flags) ? 'You have completed the town tour.' : 'Keep visiting the facilities around Town Square.'];
-    }
-  }
-
-  if (npc.id === 'pekora') {
-    lines = ['Welcome to the Arcade, peko!', 'Take these starter arcade coins for when the machines are ready.'];
-    patch = flags.includes('received_arcade_starter_coins')
-      ? { addFlags: ['learned_arcade'] }
-      : { addFlags: ['learned_arcade', 'received_arcade_starter_coins'], currenciesDelta: { arcadeCoins: 1000 } };
-  }
-
-  if (npc.id === 'raden') lines = ['Welcome to the Furniture Shop.', 'Once HQ opens, you will buy furniture and decorate your interior here.'];
-  if (npc.id === 'noel') lines = ['Welcome to the Armor Shop.', 'Armor will help you prepare for expeditions and tougher battles.'];
-  if (npc.id === 'fubuki') lines = ['Welcome to the Card Shop!', 'You will be able to open packs here just like in the Discord bot.'];
-
-  showDialogue(npc.name, lines, async () => {
-    profileState = normalizeProfile(await updateProgress(patch));
+  showDialogue(npc.name, result.lines, async () => {
+    profileState = normalizeProfile(await updateProgress(result.patch));
     if (menuOpen) await renderMenu(activeTab);
   });
 }
