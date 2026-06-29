@@ -14,7 +14,6 @@ export class NpcManager {
 
     for (const npc of this.getNpcsForMap(mapId)) {
       const distance = Math.hypot(npc.x - x, npc.y - y);
-
       if (distance < npc.interactionRadius && distance < bestDistance) {
         best = npc;
         bestDistance = distance;

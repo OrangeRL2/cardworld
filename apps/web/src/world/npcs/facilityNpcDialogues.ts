@@ -10,33 +10,18 @@ export const facilityNpcDialogues: NpcDialogueTable = {
     ],
     patch: flags.includes('received_arcade_starter_coins')
       ? { addFlags: ['learned_arcade'] }
-      : {
-          addFlags: ['learned_arcade', 'received_arcade_starter_coins'],
-          currenciesDelta: { arcadeCoins: 1000 }
-        }
+      : { addFlags: ['learned_arcade', 'received_arcade_starter_coins'], currenciesDelta: { arcadeCoins: 1000 } }
   }),
-
   raden: () => ({
-    lines: [
-      'Welcome to the Furniture Shop.',
-      'Once HQ opens, you will buy furniture and decorate your interior here.'
-    ],
+    lines: ['Welcome to the Furniture Shop.', 'Once HQ opens, you will buy furniture and decorate your interior here.'],
     patch: { addFlags: ['learned_furniture_shop'] }
   }),
-
   noel: () => ({
-    lines: [
-      'Welcome to the Armor Shop.',
-      'Armor will help you prepare for expeditions and tougher battles.'
-    ],
+    lines: ['Welcome to the Armor Shop.', 'Armor will help you prepare for expeditions and tougher battles.'],
     patch: { addFlags: ['learned_armor_shop'] }
   }),
-
   fubuki: () => ({
-    lines: [
-      'Welcome to the Card Shop!',
-      'You will be able to open packs here just like in the Discord bot.'
-    ],
+    lines: ['Welcome to the Card Shop!', 'You will be able to open packs here just like in the Discord bot.'],
     patch: { addFlags: ['learned_card_shop'] }
   })
 };

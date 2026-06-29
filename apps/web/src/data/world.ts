@@ -1,6 +1,7 @@
 // apps/web/src/data/world.ts
-// Compatibility bridge: old imports can keep using ../data/world,
-// while the actual editable world data now lives under ../world/.
+// Compatibility bridge. Editable data now lives under apps/web/src/world/.
+
+import { QuestManager } from '../world/managers/QuestManager';
 
 export type {
   DoorDef,
@@ -17,13 +18,5 @@ export type {
 export { maps, doors } from '../world/maps';
 export { npcs } from '../world/npcs';
 
-export const facilityFlags = [
-  'learned_card_shop',
-  'learned_arcade',
-  'learned_furniture_shop',
-  'learned_armor_shop'
-] as const;
-
-export function questComplete(flags: string[]): boolean {
-  return facilityFlags.every((flag) => flags.includes(flag));
-}
+export const facilityFlags = QuestManager.getFacilityFlags();
+export const questComplete = (flags: string[]) => QuestManager.isQuestComplete('town_facility_tour', flags);

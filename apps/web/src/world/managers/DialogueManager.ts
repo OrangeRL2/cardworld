@@ -12,18 +12,9 @@ export interface DialogueManagerContext {
 export class DialogueManager {
   static getNpcDialogue(npc: NpcDef, context: DialogueManagerContext): NpcDialogueResult {
     const handler = npcDialogues[npc.id];
-
     if (!handler) {
-      return {
-        lines: [`${npc.name} has nothing to say yet.`],
-        patch: { addFlags: [npc.flag] }
-      };
+      return { lines: [`${npc.name} has nothing to say yet.`], patch: { addFlags: [npc.flag] } };
     }
-
-    return handler({
-      npc,
-      flags: context.flags,
-      keyItems: context.keyItems
-    });
+    return handler({ npc, flags: context.flags, keyItems: context.keyItems });
   }
 }

@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CardWorld Manager Guide</title>
+  <style>
+    :root{
+      --bg:#101522; --panel:#171f33; --panel2:#202a44; --text:#eef3ff; --muted:#aeb8d4;
+      --accent:#6ee7ff; --accent2:#ffe76e; --border:#33415f; --code:#0b1020; --good:#7CFF9B;
+      --bad:#ff7c8e;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(135deg,#0d1220,#161d31);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;line-height:1.55}
+    header{position:sticky;top:0;z-index:50;background:rgba(13,18,32,.96);backdrop-filter:blur(10px);border-bottom:1px solid var(--border);padding:16px 20px}
+    h1{margin:0;font-size:24px;letter-spacing:.2px}
+    .subtitle{margin:4px 0 12px;color:var(--muted)}
+    .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    #search{flex:1;min-width:260px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:15px}
+    .tabs{display:flex;gap:8px;overflow:auto;padding-bottom:2px}
+    .tab{border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:999px;padding:8px 12px;cursor:pointer;white-space:nowrap;font-weight:650}
+    .tab.active{background:linear-gradient(135deg,#244f73,#2d5a88);border-color:var(--accent);box-shadow:0 0 0 2px rgba(110,231,255,.12)}
+    main{max-width:1180px;margin:0 auto;padding:22px 20px 70px}
+    section{display:none;background:rgba(23,31,51,.86);border:1px solid var(--border);border-radius:18px;padding:22px;margin-bottom:18px;box-shadow:0 16px 40px rgba(0,0,0,.22)}
+    section.active{display:block}
+    h2{margin:0 0 8px;font-size:26px;color:var(--accent)}
+    h3{margin-top:24px;color:var(--accent2)}
+    h4{margin-top:18px;color:#d8e4ff}
+    p,li{color:#e7edff}.muted{color:var(--muted)}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:16px 0}
+    .card{background:var(--panel2);border:1px solid var(--border);border-radius:14px;padding:14px}
+    .card h4{margin:0 0 6px;color:var(--accent2)}
+    code,kbd{background:var(--code);border:1px solid #25304c;color:#dff6ff;border-radius:6px;padding:2px 6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+    pre{background:var(--code);border:1px solid #263454;border-radius:14px;padding:14px;overflow:auto;color:#dff6ff;font-size:13px;line-height:1.45}
+    .callout{border-left:4px solid var(--accent);background:rgba(110,231,255,.08);padding:12px 14px;border-radius:10px;margin:14px 0}
+    .warn{border-left-color:var(--bad);background:rgba(255,124,142,.08)}
+    .good{border-left-color:var(--good);background:rgba(124,255,155,.08)}
+    .path{display:block;margin:6px 0;color:#cde9ff}
+    .checklist li{margin:7px 0}
+    .hidden-by-search{display:none!important}
+    .result-count{color:var(--muted);font-size:13px;margin-left:auto}
+    a{color:var(--accent)}
+    footer{color:var(--muted);text-align:center;padding:30px}
+  </style>
+</head>
+<body>
+<header>
+  <h1>CardWorld Manager Guide</h1>
+  <div class="subtitle">Searchable tabs for adding maps, NPCs, dialogue, quests, clothing/avatar parts, cards, interactions, and profile progress.</div>
+  <div class="toolbar">
+    <input id="search" placeholder="Search guide... e.g. add clothing, west city, quest flag, collider" />
+    <span class="result-count" id="resultCount"></span>
+  </div>
+  <div class="tabs" id="tabs"></div>
+</header>
+<main>
+
+<section data-tab="overview" class="active" data-title="Overview">
+  <h2>Recommended Editable Structure</h2>
+  <p>This guide assumes your manager-based structure is organized like this:</p>
+  <pre><code>apps/web/src/world/
+  types.ts
+  maps/
+    townSquare.ts
+    westCity.ts
+    facilities.ts
+    index.ts
+  npcs/
+    townNpcs.ts
+    facilityNpcs.ts
+    townNpcDialogues.ts
+    facilityNpcDialogues.ts
+    dialogues.ts
+    index.ts
+  quests/
+    townFacilityTour.ts
+    index.ts
+  managers/
+    MapManager.ts
+    DoorManager.ts
+    NpcManager.ts
+    CollisionManager.ts
+    DialogueManager.ts
+    QuestManager.ts
+    InteractionManager.ts
+
+apps/web/src/avatar/
+  AvatarPartsManager.ts
+
+apps/web/src/cards/
+  CardManager.ts
+  cardConstants.ts
+
+apps/web/src/profile/
+  ProfileManager.ts</code></pre>
+  <div class="grid">
+    <div class="card"><h4>Data files</h4><p>Editable definitions: maps, NPCs, quests, dialogue, avatar manifest, and card constants.</p></div>
+    <div class="card"><h4>Managers</h4><p>Lookup and rules: what map exists, what NPC is nearby, quest completion, avatar previews, card sorting, profile patches.</p></div>
+    <div class="card"><h4>UI/Game code</h4><p>Displays data and calls managers. Avoid hardcoding new game content directly in UI files.</p></div>
+  </div>
+  <h3>Golden rule</h3>
+  <p>If you are adding <b>content</b>, edit a data file. If you are changing <b>rules</b>, edit a manager. If you are changing <b>display</b>, edit UI.</p>
+</section>
+
+<section data-tab="maps" data-title="Maps & Facilities">
+  <h2>MapManager: Adding Towns and Facilities</h2>
+  <p>Use map files for map backgrounds, objects, colliders, and doors.</p>
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/src/world/types.ts</code></p>
+  <p class="path"><code>apps/web/src/world/maps/townSquare.ts</code></p>
+  <p class="path"><code>apps/web/src/world/maps/westCity.ts</code></p>
+  <p class="path"><code>apps/web/src/world/maps/facilities.ts</code></p>
+  <p class="path"><code>apps/web/src/world/maps/index.ts</code></p>
+
+  <h3>Add a new map ID</h3>
+  <pre><code>export type MapId =
+  | 'town_square'
+  | 'west_city'
+  | 'east_city'
+  | 'arcade'
+  | 'furniture_shop'
+  | 'armor_shop'
+  | 'card_shop';</code></pre>
+
+  <h3>Add the map definition</h3>
+  <pre><code>export const eastCityMap: MapDef = {
+  id: 'east_city',
+  name: 'East City',
+  theme: 0x4f6a7a,
+  width: 2048,
+  height: 1408,
+  backgroundPath: '/assets/world/maps/east_city.png',
+  objects: [],
+  colliders: []
+};</code></pre>
+
+  <h3>Register the map</h3>
+  <p>In <code>maps/index.ts</code>, import and add the map:</p>
+  <pre><code>import { eastCityDoors, eastCityMap } from './eastCity';
+
+const mapList: MapDef[] = [
+  townSquareMap,
+  westCityMap,
+  eastCityMap,
+  ...facilityMaps
+];
+
+export const doors: DoorDef[] = [
+  ...townSquareDoors,
+  ...westCityDoors,
+  ...eastCityDoors,
+  ...facilityDoors
+];</code></pre>
+
+  <h3>Add doors between maps</h3>
+  <pre><code>export const eastCityDoors: DoorDef[] = [
+  {
+    id: 'east_city_to_town',
+    mapId: 'east_city',
+    trigger: { x: 24, y: 300, w: 48, h: 140 },
+    targetMapId: 'town_square',
+    spawn: { x: 1900, y: 370 },
+    label: 'Town Square'
+  }
+];</code></pre>
+
+  <h3>Add building/prop objects</h3>
+  <pre><code>objects: [
+  {
+    id: 'weapon_shop_building',
+    name: 'Weapon Shop',
+    spritePath: '/assets/world/buildings/weapon-shop.png',
+    x: 300,
+    y: 260,
+    w: 160,
+    h: 120,
+    collider: { x: 330, y: 260, w: 100, h: 82 },
+    zIndex: 10
+  }
+]</code></pre>
+
+  <h3>Add map-only colliders</h3>
+  <p>Use these when something is already drawn into the Tiled background PNG, such as fountains, cars, trees, benches, fences, or water edges.</p>
+  <pre><code>colliders: [
+  {
+    id: 'east_fountain',
+    name: 'East Fountain',
+    rect: { x: 720, y: 420, w: 96, h: 64 }
+  }
+]</code></pre>
+
+  <div class="callout good"><b>Tip:</b> Use F2 debug mode and coordinate UI to tune door triggers and colliders visually.</div>
+</section>
+
+<section data-tab="npcs" data-title="NPCs & Dialogue">
+  <h2>NpcManager + DialogueManager: Adding NPCs and Text</h2>
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/src/world/types.ts</code></p>
+  <p class="path"><code>apps/web/src/world/npcs/townNpcs.ts</code></p>
+  <p class="path"><code>apps/web/src/world/npcs/facilityNpcs.ts</code></p>
+  <p class="path"><code>apps/web/src/world/npcs/townNpcDialogues.ts</code></p>
+  <p class="path"><code>apps/web/src/world/npcs/facilityNpcDialogues.ts</code></p>
+
+  <h3>Add an NPC ID</h3>
+  <pre><code>export type NpcId =
+  | 'achan'
+  | 'pekora'
+  | 'raden'
+  | 'noel'
+  | 'fubuki'
+  | 'west_guard';</code></pre>
+
+  <h3>Add NPC placement</h3>
+  <pre><code>export const townNpcs: NpcDef[] = [
+  {
+    id: 'west_guard',
+    name: 'West Guard',
+    mapId: 'west_city',
+    spritePath: '/assets/world/npcs/west-guard.png',
+    x: 512,
+    y: 390,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'talked_to_west_guard'
+  }
+];</code></pre>
+
+  <h3>Add dialogue</h3>
+  <pre><code>export const townNpcDialogues: NpcDialogueTable = {
+  west_guard: ({ npc }) => ({
+    lines: [
+      'This gate leads into West City.',
+      'The west district is still under construction.'
+    ],
+    patch: { addFlags: [npc.flag] }
+  })
+};</code></pre>
+
+  <h3>Add rewards in dialogue</h3>
+  <pre><code>patch: {
+  addFlags: ['talked_to_west_guard'],
+  addKeyItems: ['west_city_pass'],
+  currenciesDelta: { arcadeCoins: 500 }
+}</code></pre>
+
+  <div class="callout warn"><b>Common mistake:</b> NPC ID in <code>types.ts</code>, NPC placement, and dialogue table key must all match exactly.</div>
+</section>
+
+<section data-tab="quests" data-title="Quests">
+  <h2>QuestManager: Adding Quests</h2>
+  <p>QuestManager owns quest definitions, quest completion, and menu view models.</p>
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/src/world/quests/questTypes.ts</code></p>
+  <p class="path"><code>apps/web/src/world/quests/townFacilityTour.ts</code></p>
+  <p class="path"><code>apps/web/src/world/quests/index.ts</code></p>
+
+  <h3>Add a new quest file</h3>
+  <pre><code>// apps/web/src/world/quests/westCityIntro.ts
+import type { QuestDef } from './questTypes';
+
+export const westCityIntroQuest: QuestDef = {
+  id: 'west_city_intro',
+  title: 'West City Introduction',
+  description: 'Enter West City and speak to the local guide.',
+  completeFlag: 'completed_west_city_intro',
+  completeMessage: 'You learned about West City.',
+  incompleteMessage: 'Find the local guide in West City.',
+  steps: [
+    { id: 'enter_west_city', label: 'Enter West City', requiredFlag: 'entered_west_city' },
+    { id: 'talk_west_guard', label: 'Talk to West Guard', requiredFlag: 'talked_to_west_guard' }
+  ]
+};</code></pre>
+
+  <h3>Register the quest</h3>
+  <pre><code>import { townFacilityTourQuest } from './townFacilityTour';
+import { westCityIntroQuest } from './westCityIntro';
+
+export const quests: QuestDef[] = [
+  townFacilityTourQuest,
+  westCityIntroQuest
+];</code></pre>
+
+  <h3>Check completion in dialogue</h3>
+  <pre><code>if (QuestManager.isQuestComplete('west_city_intro', flags)) {
+  return {
+    lines: ['You already know your way around West City.'],
+    patch: { addFlags: ['completed_west_city_intro'] }
+  };
+}</code></pre>
+</section>
+
+<section data-tab="clothing" data-title="Clothing / Avatar Parts">
+  <h2>AvatarPartsManager: Adding Clothing, Hair, Accessories, Palettes</h2>
+  <p>The AvatarPartsManager loads and queries <code>avatar-parts.json</code>. Clothing data itself still lives in the public avatar manifest.</p>
+
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/public/assets/avatar/manifests/avatar-parts.json</code></p>
+  <p class="path"><code>apps/web/public/assets/avatar/outfits/...</code></p>
+  <p class="path"><code>apps/web/public/assets/avatar/bottoms/...</code></p>
+  <p class="path"><code>apps/web/public/assets/avatar/hair/...</code></p>
+  <p class="path"><code>apps/web/public/assets/avatar/accessories/...</code></p>
+  <p class="path"><code>apps/web/src/avatar/AvatarPartsManager.ts</code> only if behavior changes.</p>
+
+  <h3>Sprite format reminder</h3>
+  <pre><code>Frame size: 32 x 48 px
+Columns: 4
+Rows: 8
+Total spritesheet: 128 x 384 px
+Transparent background
+No trim, no padding, no packing</code></pre>
+
+  <h3>Add a new outfit folder</h3>
+  <pre><code>apps/web/public/assets/avatar/outfits/red-jacket/
+  spritesheet.png
+  preview.png</code></pre>
+
+  <h3>Add manifest entry</h3>
+  <pre><code>{
+  "id": "red-jacket",
+  "name": "Red Jacket",
+  "path": "/assets/avatar/outfits/red-jacket/spritesheet.png",
+  "previewPath": "/assets/avatar/outfits/red-jacket/preview.png",
+  "unlockType": "starter"
+}</code></pre>
+
+  <h3>Add a bottom</h3>
+  <pre><code>{
+  "id": "black-jeans",
+  "name": "Black Jeans",
+  "path": "/assets/avatar/bottoms/black-jeans/spritesheet.png",
+  "previewPath": "/assets/avatar/bottoms/black-jeans/preview.png",
+  "unlockType": "starter"
+}</code></pre>
+
+  <h3>Add an accessory</h3>
+  <pre><code>{
+  "id": "star-glasses",
+  "name": "Star Glasses",
+  "path": "/assets/avatar/accessories/star-glasses/spritesheet.png",
+  "previewPath": "/assets/avatar/accessories/star-glasses/preview.png",
+  "unlockType": "starter"
+}</code></pre>
+
+  <h3>Add a palette</h3>
+  <pre><code>{
+  "id": "sunset-orange",
+  "name": "Sunset Orange",
+  "primary": "#ff9a3c"
+}</code></pre>
+
+  <div class="callout good"><b>Best practice:</b> Add all new clothing through <code>avatar-parts.json</code>. Only edit <code>AvatarPartsManager.ts</code> if you add unlock rules, pricing, rarity, or compatibility rules.</div>
+
+  <h3>Future unlockType ideas</h3>
+  <pre><code>"unlockType": "starter"
+"unlockType": "quest"
+"unlockType": "shop"
+"unlockType": "event"
+"unlockType": "admin"</code></pre>
+</section>
+
+<section data-tab="cards" data-title="Cards / Binder">
+  <h2>CardManager: Binder Filtering and Sorting</h2>
+  <p>CardManager owns card color fallback, image URLs, filtering, sorting, and pagination.</p>
+
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/src/cards/CardManager.ts</code></p>
+  <p class="path"><code>apps/web/src/cards/cardConstants.ts</code></p>
+
+  <h3>Add a rarity</h3>
+  <pre><code>export const RARITY_ORDER: Record&lt;string, number&gt; = {
+  ...,
+  MYTHIC: 24
+};
+
+export const RARITIES = [
+  ...,
+  'MYTHIC'
+];</code></pre>
+
+  <h3>Add a color</h3>
+  <p>First update <code>CardColor</code> in <code>apps/web/src/types/shared.ts</code>.</p>
+  <pre><code>export type CardColor =
+  | 'white'
+  | 'green'
+  | 'red'
+  | 'blue'
+  | 'purple'
+  | 'yellow'
+  | 'grey'
+  | 'support'
+  | 'mixed'
+  | 'typo'
+  | 'rainbow'
+  | 'none';</code></pre>
+  <p>Then update constants:</p>
+  <pre><code>export const COLORS = [
+  'all', 'white', 'green', 'red', 'blue', 'purple', 'yellow', 'grey',
+  'support', 'mixed', 'typo', 'rainbow', 'none'
+];
+
+export const COLOR_ORDER = {
+  ...,
+  rainbow: 11,
+  none: 12
+};</code></pre>
+
+  <h3>Change image URL logic</h3>
+  <pre><code>static cardImageUrl(card: CardStack, imageBase: string): string {
+  return `${imageBase}/${encodeURIComponent(card.rarity)}/${encodeURIComponent(card.name)}.png`;
+}</code></pre>
+</section>
+
+<section data-tab="interactions" data-title="Interactions">
+  <h2>InteractionManager: Doors, NPC prompts, and future interactables</h2>
+  <p>InteractionManager currently delegates to DoorManager and NpcManager, but this is where future E-interactions should be centralized.</p>
+
+  <h3>Current responsibilities</h3>
+  <pre><code>InteractionManager.findWalkInDoor(mapId, x, y)
+InteractionManager.findNearestNpc(mapId, x, y)
+InteractionManager.getNpcPrompt(npc)</code></pre>
+
+  <h3>Future object interaction idea</h3>
+  <pre><code>export interface InteractableDef {
+  id: string;
+  mapId: MapId;
+  label: string;
+  rect: Rect;
+  kind: 'sign' | 'machine' | 'chest' | 'shop_counter';
+  flag?: string;
+}</code></pre>
+
+  <h3>Future prompt idea</h3>
+  <pre><code>static getPrompt(result: InteractionResult | null): string | null {
+  if (!result) return null;
+  if (result.type === 'npc') return `Press E: Talk to ${result.npc.name}`;
+  if (result.type === 'sign') return 'Press E: Read sign';
+  if (result.type === 'machine') return 'Press E: Use machine';
+  return null;
+}</code></pre>
+</section>
+
+<section data-tab="profile" data-title="Profile / Save">
+  <h2>ProfileManager: Saving Progress</h2>
+  <p>ProfileManager centralizes profile normalization and progress patch application.</p>
+
+  <h3>Files to edit</h3>
+  <p class="path"><code>apps/web/src/profile/ProfileManager.ts</code></p>
+  <p class="path"><code>apps/web/src/net/api.ts</code></p>
+  <p class="path"><code>apps/api/src/routes/game.ts</code> if backend patch behavior needs new fields.</p>
+
+  <h3>Apply progress from dialogue</h3>
+  <pre><code>profileState = await ProfileManager.applyProgress({
+  addFlags: ['talked_to_west_guard'],
+  addKeyItems: ['west_city_pass'],
+  currenciesDelta: { arcadeCoins: 500 }
+});</code></pre>
+
+  <h3>Save map/position later</h3>
+  <pre><code>await ProfileManager.applyProgress({
+  currentMapId: currentMapId,
+  position: { x: playerX, y: playerY }
+});</code></pre>
+
+  <div class="callout warn"><b>Backend note:</b> If you add new persistent fields, update <code>ProgressPatch</code> in shared types and the backend <code>/game/progress</code> route.</div>
+</section>
+
+<section data-tab="checklists" data-title="Checklists">
+  <h2>Quick Checklists</h2>
+
+  <h3>Add a new clothing item</h3>
+  <ul class="checklist">
+    <li>Create <code>spritesheet.png</code> and <code>preview.png</code>.</li>
+    <li>Put files under the correct avatar category folder.</li>
+    <li>Add manifest entry to <code>avatar-parts.json</code>.</li>
+    <li>Restart web and open avatar creator.</li>
+    <li>If the item does not show, check JSON syntax and asset paths.</li>
+  </ul>
+
+  <h3>Add a new NPC</h3>
+  <ul class="checklist">
+    <li>Add NPC ID to <code>world/types.ts</code>.</li>
+    <li>Add NPC placement to <code>townNpcs.ts</code> or <code>facilityNpcs.ts</code>.</li>
+    <li>Add sprite PNG under <code>public/assets/world/npcs/</code>.</li>
+    <li>Add dialogue to the matching dialogue file.</li>
+    <li>Run game, press F2, check green interaction range.</li>
+  </ul>
+
+  <h3>Add a new quest</h3>
+  <ul class="checklist">
+    <li>Create a quest file under <code>world/quests/</code>.</li>
+    <li>Add quest to <code>world/quests/index.ts</code>.</li>
+    <li>Make NPC dialogue or game events add the required flags.</li>
+    <li>Open menu → Quests and confirm it appears.</li>
+  </ul>
+
+  <h3>Add a new town/map</h3>
+  <ul class="checklist">
+    <li>Add MapId to <code>world/types.ts</code>.</li>
+    <li>Create map file under <code>world/maps/</code>.</li>
+    <li>Register map and doors in <code>world/maps/index.ts</code>.</li>
+    <li>Add background PNG if using Tiled export.</li>
+    <li>Add doors both ways.</li>
+    <li>Use coordinate UI and F2 to verify triggers.</li>
+  </ul>
+</section>
+
+</main>
+<footer>CardWorld Manager Guide — editable static HTML</footer>
+<script>
+const tabsEl = document.getElementById('tabs');
+const sections = [...document.querySelectorAll('section')];
+const search = document.getElementById('search');
+const resultCount = document.getElementById('resultCount');
+
+for (const section of sections) {
+  const btn = document.createElement('button');
+  btn.className = 'tab' + (section.classList.contains('active') ? ' active' : '');
+  btn.textContent = section.dataset.title || section.dataset.tab;
+  btn.dataset.tab = section.dataset.tab;
+  btn.onclick = () => activate(section.dataset.tab);
+  tabsEl.appendChild(btn);
+}
+
+function activate(tab) {
+  for (const section of sections) section.classList.toggle('active', section.dataset.tab === tab);
+  for (const btn of tabsEl.querySelectorAll('.tab')) btn.classList.toggle('active', btn.dataset.tab === tab);
+  applySearch();
+}
+
+function applySearch() {
+  const q = search.value.trim().toLowerCase();
+  let matches = 0;
+  for (const section of sections) {
+    const text = section.innerText.toLowerCase();
+    const match = !q || text.includes(q);
+    section.classList.toggle('hidden-by-search', !match);
+    if (match) matches++;
+  }
+  resultCount.textContent = q ? `${matches} tab(s) match` : '';
+  if (q) {
+    const activeVisible = sections.some(s => s.classList.contains('active') && !s.classList.contains('hidden-by-search'));
+    if (!activeVisible) {
+      const first = sections.find(s => !s.classList.contains('hidden-by-search'));
+      if (first) activate(first.dataset.tab);
+    }
+  }
+}
+search.addEventListener('input', applySearch);
+</script>
+</body>
+</html>

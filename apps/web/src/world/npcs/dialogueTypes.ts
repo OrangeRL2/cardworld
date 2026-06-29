@@ -15,5 +15,4 @@ export interface NpcDialogueResult {
 }
 
 export type NpcDialogueHandler = (context: NpcDialogueContext) => NpcDialogueResult;
-
 export type NpcDialogueTable = Partial<Record<NpcId, NpcDialogueHandler>>;

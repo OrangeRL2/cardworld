@@ -15,17 +15,8 @@ export type NpcId =
   | 'noel'
   | 'fubuki';
 
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface SpawnPoint {
-  x: number;
-  y: number;
-}
+export interface Rect { x: number; y: number; w: number; h: number; }
+export interface SpawnPoint { x: number; y: number; }
 
 export interface MapObjectDef {
   id: string;
@@ -49,12 +40,8 @@ export interface MapDef {
   id: MapId;
   name: string;
   theme: number;
-
-  // Rendered/playable pixel dimensions of this map.
-  // If a 1024x704 PNG is rendered at 2x, width/height should be 2048x1408.
   width: number;
   height: number;
-
   backgroundPath?: string;
   objects?: MapObjectDef[];
   colliders?: MapColliderDef[];
@@ -74,11 +61,8 @@ export interface NpcDef {
   name: string;
   mapId: MapId;
   spritePath: string;
-
-  // x/y = feet/base position.
   x: number;
   y: number;
-
   w: number;
   h: number;
   interactionRadius: number;
