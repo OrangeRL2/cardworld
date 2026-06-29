@@ -125,7 +125,19 @@ export function setInteractionPrompt(text: string | null): void {
   element.textContent = text ?? '';
   element.classList.toggle('hidden', !text);
 }
+export function setDebugCoordinates(x: number, y: number, mapId?: string): void {
+  const el = document.querySelector<HTMLDivElement>('#debug-coordinates');
+  if (!el) return;
 
+  const roundedX = Math.round(x);
+  const roundedY = Math.round(y);
+
+  el.innerHTML = `
+    <div><b>Map:</b> ${mapId ?? '-'}</div>
+    <div><b>Feet X:</b> ${roundedX}</div>
+    <div><b>Feet Y:</b> ${roundedY}</div>
+  `;
+}
 export function setCurrentMap(id: MapId): void {
   const element = document.querySelector('#hud-map-name');
   if (element) element.textContent = (maps as any)[id]?.name ?? id;
@@ -263,17 +275,24 @@ export async function showAvatarCreator(me: MeResponse, onComplete: (profile: Ga
 export function showHud(profile: GameProfile): void {
   profileState = normalizeProfile(profile);
 
-  root.innerHTML = `
-    <div class="panel hud">
-      <div><span class="badge" id="hud-map-name">${esc((maps as any)[profile.currentMapId]?.name ?? 'Town Square')}</span></div>
-      <h3>${esc(profile.displayName)}</h3>
-      <p class="small">WASD/Arrows: Move ・ Shift: Run</p>
-      <p class="small">I: Menu ・ E: Interact</p>
-      <div id="interaction-prompt" class="interaction-prompt hidden"></div>
-    </div>
-    <div id="main-menu" class="panel main-menu hidden"></div>
-    <div id="dialogue-box" class="panel dialogue-box hidden"></div>
-  `;
+root.innerHTML = `
+  <div class="panel hud">
+    <div><span class="badge" id="hud-map-name">${esc((maps as any)[profile.currentMapId]?.name ?? 'Town Square')}</span></div>
+    <h3>${esc(profile.displayName)}</h3>
+    <p class="small">WASD/Arrows: Move ・ Shift: Run</p>
+    <p class="small">I: Menu ・ E: Interact</p>
+    <div id="interaction-prompt" class="interaction-prompt hidden"></div>
+  </div>
+
+  <div id="debug-coordinates" class="panel debug-coordinates">
+    <div><b>Map:</b> -</div>
+    <div><b>Feet X:</b> -</div>
+    <div><b>Feet Y:</b> -</div>
+  </div>
+
+  <div id="main-menu" class="panel main-menu hidden"></div>
+  <div id="dialogue-box" class="panel dialogue-box hidden"></div>
+`;
 }
 
 export async function toggleMainMenu(): Promise<void> {

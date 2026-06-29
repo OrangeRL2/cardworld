@@ -1,0 +1,725 @@
+CARDWORLD FACILITY / NPC / DIALOGUE TUTORIAL
+=============================================
+
+This guide explains how to add more facilities, NPCs, doors, colliders, and dialogue text to CardWorld.
+
+Main files you will edit:
+
+  apps/web/src/data/world.ts
+  apps/web/src/ui/domUI.ts
+  apps/web/public/assets/world/buildings/
+  apps/web/public/assets/world/npcs/
+  apps/web/public/assets/world/maps/
+
+Optional files:
+
+  apps/web/src/game/PixiGame.ts
+
+Usually you do NOT need to edit PixiGame.ts when adding a normal facility or NPC. PixiGame.ts already reads maps, buildings, doors, NPCs, and colliders from world.ts.
+
+
+------------------------------------------------------------
+1. OVERVIEW OF HOW FACILITIES WORK
+------------------------------------------------------------
+
+A facility is made from several pieces:
+
+  1. A MapId in world.ts
+  2. A map definition in world.ts
+  3. A building sprite on Town Square
+  4. A collider for the building
+  5. A door trigger from Town Square into the facility
+  6. A door trigger from the facility back to Town Square
+  7. Optional NPCs inside the facility
+  8. Dialogue text in domUI.ts
+  9. Optional quest flags / rewards
+
+The flow is:
+
+  Player walks into blue door trigger on Town Square
+  -> PixiGame.ts loads targetMapId
+  -> Player appears at spawn location in target map
+  -> Player presses E near NPC
+  -> domUI.ts runs handleNpcInteraction(npc)
+  -> dialogue appears
+  -> updateProgress() saves flags/items/currency
+
+
+------------------------------------------------------------
+2. ADDING A NEW FACILITY
+------------------------------------------------------------
+
+Example facility: Weapon Shop
+
+Facility ID:
+
+  weapon_shop
+
+NPC ID:
+
+  weapon_guide
+
+Quest flag:
+
+  learned_weapon_shop
+
+
+STEP 2.1 - Add the new MapId
+----------------------------
+
+Open:
+
+  apps/web/src/data/world.ts
+
+Find:
+
+  export type MapId =
+    | 'town_square'
+    | 'arcade'
+    | 'furniture_shop'
+    | 'armor_shop'
+    | 'card_shop';
+
+Add your new facility:
+
+  export type MapId =
+    | 'town_square'
+    | 'arcade'
+    | 'furniture_shop'
+    | 'armor_shop'
+    | 'card_shop'
+    | 'weapon_shop';
+
+Important:
+
+  The string must be lowercase and consistent everywhere.
+  Use underscores instead of spaces.
+
+Good:
+
+  weapon_shop
+  potion_shop
+  guild_hall
+
+Bad:
+
+  Weapon Shop
+  weapon shop
+  weapon-shop
+
+
+STEP 2.2 - Add the new map definition
+-------------------------------------
+
+In the same file, find:
+
+  export const maps: Record<MapId, MapDef> = {
+
+Add this before the closing }:
+
+  weapon_shop: {
+    id: 'weapon_shop',
+    name: 'Weapon Shop',
+    theme: 0x5f3b2e,
+    objects: []
+  }
+
+Example full section:
+
+  card_shop: {
+    id: 'card_shop',
+    name: 'Card Shop',
+    theme: 0x285656,
+    objects: []
+  },
+
+  weapon_shop: {
+    id: 'weapon_shop',
+    name: 'Weapon Shop',
+    theme: 0x5f3b2e,
+    objects: []
+  }
+
+Notes:
+
+  name  = what appears in the HUD.
+  theme = fallback color for prototype interior maps.
+  objects = props/buildings inside that map.
+
+
+STEP 2.3 - Add a building sprite
+--------------------------------
+
+Put your new building PNG here:
+
+  apps/web/public/assets/world/buildings/weapon-shop.png
+
+Recommended size for current town buildings:
+
+  160 x 120 px
+  or
+  170 x 120 px
+
+Transparent PNG is preferred.
+
+
+STEP 2.4 - Add the building object to Town Square
+-------------------------------------------------
+
+In world.ts, find:
+
+  town_square: {
+    id: 'town_square',
+    name: 'Town Square',
+    theme: 0x718285,
+    backgroundPath: '/assets/world/maps/town_square.png',
+    objects: [
+      ...
+    ]
+  }
+
+Inside objects: [ ... ], add:
+
+  {
+    id: 'weapon_shop_building',
+    name: 'Weapon Shop',
+    spritePath: '/assets/world/buildings/weapon-shop.png',
+    x: 100,
+    y: 360,
+    w: 160,
+    h: 120,
+    collider: { x: 130, y: 360, w: 100, h: 82 },
+    zIndex: 10
+  }
+
+What these mean:
+
+  id         = internal object ID, must be unique
+  name       = label shown above object
+  spritePath = public asset path
+  x / y      = top-left position on map
+  w / h      = displayed size
+  collider   = solid red rectangle, blocks player
+  zIndex     = draw order hint
+
+For buildings, the collider should usually be smaller than the full sprite, so the doorway remains open.
+
+Example:
+
+  Building visual:
+    x: 100, y: 360, w: 160, h: 120
+
+  Building collider:
+    x: 130, y: 360, w: 100, h: 82
+
+This leaves visual space around the door.
+
+
+STEP 2.5 - Add a Town Square door trigger
+-----------------------------------------
+
+In world.ts, find:
+
+  export const doors: DoorDef[] = [
+
+Add a door from Town Square into the new facility:
+
+  {
+    id: 'town_to_weapon_shop',
+    mapId: 'town_square',
+    trigger: { x: 150, y: 444, w: 60, h: 50 },
+    targetMapId: 'weapon_shop',
+    spawn: { x: 512, y: 620 },
+    label: 'Weapon Shop'
+  }
+
+What these mean:
+
+  id          = unique door ID
+  mapId       = map where the door trigger exists
+  trigger     = blue rectangle the player walks into
+  targetMapId = map to load
+  spawn       = player spawn point after map changes
+  label       = readable door name
+
+Important:
+
+  The blue trigger should overlap the walkable doorway area.
+  Do not put the red collider over the blue trigger.
+
+
+STEP 2.6 - Add an exit door back to Town Square
+-----------------------------------------------
+
+Add another door:
+
+  {
+    id: 'weapon_shop_to_town',
+    mapId: 'weapon_shop',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 180, y: 500 },
+    label: 'Exit'
+  }
+
+The spawn value should be near the Weapon Shop entrance in Town Square.
+
+
+------------------------------------------------------------
+3. ADDING AN NPC
+------------------------------------------------------------
+
+Example NPC:
+
+  ID: weapon_guide
+  Name: Weapon Guide
+  Map: weapon_shop
+
+
+STEP 3.1 - Add the NPC ID
+-------------------------
+
+In world.ts, find:
+
+  export type NpcId =
+    | 'achan'
+    | 'pekora'
+    | 'raden'
+    | 'noel'
+    | 'fubuki';
+
+Add your NPC:
+
+  export type NpcId =
+    | 'achan'
+    | 'pekora'
+    | 'raden'
+    | 'noel'
+    | 'fubuki'
+    | 'weapon_guide';
+
+
+STEP 3.2 - Add the NPC sprite
+-----------------------------
+
+Put the sprite here:
+
+  apps/web/public/assets/world/npcs/weapon-guide.png
+
+Recommended current NPC size:
+
+  32 x 48 px
+  transparent PNG
+
+Current NPC sprites use single-frame PNGs. Later they can become animated spritesheets.
+
+
+STEP 3.3 - Add the NPC definition
+---------------------------------
+
+In world.ts, find:
+
+  export const npcs: NpcDef[] = [
+
+Add this:
+
+  {
+    id: 'weapon_guide',
+    name: 'Weapon Guide',
+    mapId: 'weapon_shop',
+    spritePath: '/assets/world/npcs/weapon-guide.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_weapon_shop'
+  }
+
+What these mean:
+
+  id                = must match NpcId
+  name              = shown above NPC and in dialogue box
+  mapId             = map where NPC appears
+  spritePath        = NPC image path
+  x / y             = NPC feet/base position
+  w / h             = displayed sprite size
+  interactionRadius = how close player must be to press E
+  flag              = progress flag used for quests
+
+Important:
+
+  NPC x/y is feet position, not top-left.
+
+
+------------------------------------------------------------
+4. ADDING NPC DIALOGUE TEXT
+------------------------------------------------------------
+
+Dialogue is handled in:
+
+  apps/web/src/ui/domUI.ts
+
+Find:
+
+  export async function handleNpcInteraction(npc: NpcDef): Promise<void> {
+
+Inside this function, add a new section:
+
+  if (npc.id === 'weapon_guide') {
+    lines = [
+      'Welcome to the Weapon Shop.',
+      'Weapons are not available yet, but this is where attack gear will be sold later.',
+      'Check back once expeditions are ready.'
+    ];
+
+    patch = {
+      addFlags: ['learned_weapon_shop']
+    };
+  }
+
+The lines array controls the JRPG dialogue text.
+
+Example:
+
+  lines = [
+    'First text box.',
+    'Second text box.',
+    'Third text box.'
+  ];
+
+The player presses E / Enter / Space to advance.
+
+
+------------------------------------------------------------
+5. ADDING REWARDS FROM NPC DIALOGUE
+------------------------------------------------------------
+
+The patch object controls what gets saved after the dialogue ends.
+
+Add progress flags:
+
+  patch = {
+    addFlags: ['learned_weapon_shop']
+  };
+
+Add key items:
+
+  patch = {
+    addKeyItems: ['weapon_shop_pass']
+  };
+
+Add arcade coins:
+
+  patch = {
+    currenciesDelta: { arcadeCoins: 500 }
+  };
+
+Add multiple things:
+
+  patch = {
+    addFlags: ['learned_weapon_shop'],
+    addKeyItems: ['rusty_training_sword'],
+    currenciesDelta: { arcadeCoins: 500 }
+  };
+
+Important:
+
+  addFlags and addKeyItems use add-to-set behavior on the backend.
+  That means duplicate flags/items should not be added multiple times.
+
+
+------------------------------------------------------------
+6. ADDING THE NEW FACILITY TO A QUEST
+------------------------------------------------------------
+
+If you want the new facility to count for the facility tour quest, update world.ts.
+
+Find:
+
+  export const facilityFlags = [
+    'learned_card_shop',
+    'learned_arcade',
+    'learned_furniture_shop',
+    'learned_armor_shop'
+  ] as const;
+
+Add:
+
+  'learned_weapon_shop'
+
+Result:
+
+  export const facilityFlags = [
+    'learned_card_shop',
+    'learned_arcade',
+    'learned_furniture_shop',
+    'learned_armor_shop',
+    'learned_weapon_shop'
+  ] as const;
+
+Now questComplete(flags) will require the Weapon Shop too.
+
+
+------------------------------------------------------------
+7. UPDATE THE QUEST MENU TEXT
+------------------------------------------------------------
+
+The quest menu text is in:
+
+  apps/web/src/ui/domUI.ts
+
+Find the function:
+
+  function renderQuests(content: HTMLElement): void {
+
+Find the quest list:
+
+  <div>${flags.includes('learned_card_shop') ? '✓' : '□'} Card Shop - Fubuki</div>
+  <div>${flags.includes('learned_arcade') ? '✓' : '□'} Arcade - Pekora</div>
+  <div>${flags.includes('learned_furniture_shop') ? '✓' : '□'} Furniture Shop - Raden</div>
+  <div>${flags.includes('learned_armor_shop') ? '✓' : '□'} Armor Shop - Noel</div>
+
+Add:
+
+  <div>${flags.includes('learned_weapon_shop') ? '✓' : '□'} Weapon Shop - Weapon Guide</div>
+
+
+------------------------------------------------------------
+8. COLLIDERS AND DEBUG MODE
+------------------------------------------------------------
+
+Your debug overlay shows:
+
+  Red    = solid colliders
+  Blue   = door triggers
+  Green  = NPC interaction zones
+  Yellow = player collider
+
+Press F2 in-game to toggle the overlay.
+
+If the player cannot move:
+
+  1. Check if the yellow box overlaps a red box.
+  2. Move or shrink the red collider in world.ts.
+  3. Make sure blue door triggers are not completely covered by red colliders.
+
+Example bad setup:
+
+  collider: { x: 100, y: 360, w: 160, h: 120 }
+  trigger:  { x: 150, y: 444, w: 60, h: 50 }
+
+This is bad because the collider covers the doorway.
+
+Better setup:
+
+  collider: { x: 130, y: 360, w: 100, h: 82 }
+  trigger:  { x: 150, y: 444, w: 60, h: 50 }
+
+This lets the player step into the door trigger.
+
+
+------------------------------------------------------------
+9. COMPLETE EXAMPLE: WEAPON SHOP
+------------------------------------------------------------
+
+world.ts MapId:
+
+  export type MapId =
+    | 'town_square'
+    | 'arcade'
+    | 'furniture_shop'
+    | 'armor_shop'
+    | 'card_shop'
+    | 'weapon_shop';
+
+world.ts NpcId:
+
+  export type NpcId =
+    | 'achan'
+    | 'pekora'
+    | 'raden'
+    | 'noel'
+    | 'fubuki'
+    | 'weapon_guide';
+
+world.ts maps:
+
+  weapon_shop: {
+    id: 'weapon_shop',
+    name: 'Weapon Shop',
+    theme: 0x5f3b2e,
+    objects: []
+  }
+
+world.ts town_square object:
+
+  {
+    id: 'weapon_shop_building',
+    name: 'Weapon Shop',
+    spritePath: '/assets/world/buildings/weapon-shop.png',
+    x: 100,
+    y: 360,
+    w: 160,
+    h: 120,
+    collider: { x: 130, y: 360, w: 100, h: 82 },
+    zIndex: 10
+  }
+
+world.ts doors:
+
+  {
+    id: 'town_to_weapon_shop',
+    mapId: 'town_square',
+    trigger: { x: 150, y: 444, w: 60, h: 50 },
+    targetMapId: 'weapon_shop',
+    spawn: { x: 512, y: 620 },
+    label: 'Weapon Shop'
+  },
+
+  {
+    id: 'weapon_shop_to_town',
+    mapId: 'weapon_shop',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 180, y: 500 },
+    label: 'Exit'
+  }
+
+world.ts NPC:
+
+  {
+    id: 'weapon_guide',
+    name: 'Weapon Guide',
+    mapId: 'weapon_shop',
+    spritePath: '/assets/world/npcs/weapon-guide.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_weapon_shop'
+  }
+
+domUI.ts dialogue:
+
+  if (npc.id === 'weapon_guide') {
+    lines = [
+      'Welcome to the Weapon Shop.',
+      'Weapons are not available yet, but this is where attack gear will be sold later.',
+      'Check back once expeditions are ready.'
+    ];
+
+    patch = {
+      addFlags: ['learned_weapon_shop']
+    };
+  }
+
+world.ts facilityFlags if needed:
+
+  export const facilityFlags = [
+    'learned_card_shop',
+    'learned_arcade',
+    'learned_furniture_shop',
+    'learned_armor_shop',
+    'learned_weapon_shop'
+  ] as const;
+
+
+------------------------------------------------------------
+10. TEST CHECKLIST
+------------------------------------------------------------
+
+After adding a facility/NPC:
+
+  1. Restart web:
+
+       npm run dev:web
+
+  2. Open the game.
+
+  3. Press F2 to show debug overlay.
+
+  4. Check that:
+
+       Building sprite appears.
+       Red collider is not blocking the doorway.
+       Blue door trigger is in front of the doorway.
+       Walking into blue trigger changes maps.
+       Exit trigger returns to Town Square.
+       NPC sprite appears in the target map.
+       Pressing E near NPC opens dialogue.
+       Dialogue adds the expected flag/reward.
+       Quest menu updates if facilityFlags/renderQuests were changed.
+
+
+------------------------------------------------------------
+11. COMMON ERRORS
+------------------------------------------------------------
+
+Error: TypeScript says a MapId is invalid
+
+  You added a map definition but forgot to add it to export type MapId.
+
+Error: TypeScript says an NpcId is invalid
+
+  You added an NPC but forgot to add it to export type NpcId.
+
+Building does not appear
+
+  Check spritePath.
+  The path should start with /assets/ because files are inside public/.
+
+  Correct:
+    /assets/world/buildings/weapon-shop.png
+
+  Wrong:
+    apps/web/public/assets/world/buildings/weapon-shop.png
+
+Door does not work
+
+  Check that trigger rectangle is correctly placed.
+  Press F2 and look for blue rectangle.
+  Make sure targetMapId exists in MapId and maps.
+
+Player cannot move
+
+  Press F2.
+  If yellow overlaps red, shrink or move the red collider.
+
+NPC does not talk
+
+  Check id matches between world.ts and domUI.ts.
+
+  world.ts:
+    id: 'weapon_guide'
+
+  domUI.ts:
+    if (npc.id === 'weapon_guide')
+
+Quest does not update
+
+  Check patch.addFlags uses the same flag that renderQuests and facilityFlags check.
+
+
+------------------------------------------------------------
+12. NAMING RULES
+------------------------------------------------------------
+
+Use lowercase snake_case for IDs:
+
+  weapon_shop
+  weapon_guide
+  learned_weapon_shop
+
+Use readable names for display:
+
+  Weapon Shop
+  Weapon Guide
+
+Use kebab-case for filenames:
+
+  weapon-shop.png
+  weapon-guide.png
+
+This keeps code, display names, and files easy to understand.

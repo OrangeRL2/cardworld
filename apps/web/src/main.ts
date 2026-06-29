@@ -1,2 +1,87 @@
-import './style.css'; import { devLogin,getMe,getToken,setToken } from './net/api'; import { PixiGame } from './game/PixiGame'; import { handleNpcInteraction,isUiBlockingGameInput,setCurrentMap,setInteractionPrompt,showAvatarCreator,showHud,showLogin,toggleMainMenu } from './ui/domUI'; import { normalizeProfile } from './types/shared';
-async function boot(){const p=new URLSearchParams(location.search); const tok=p.get('token'); if(tok){setToken(tok); history.replaceState({},document.title,location.pathname)} const dev=p.get('devUserId'); if(!getToken()&&dev){await devLogin(dev); history.replaceState({},document.title,location.pathname)} if(!getToken()){showLogin();return} let me; try{me=await getMe()}catch(e){console.error(e);showLogin();return} const start=async(profile:any)=>{const n=normalizeProfile(profile); showHud(n); const canvas=document.querySelector<HTMLCanvasElement>('#game-canvas')!; const game=new PixiGame(canvas,n,{isInputBlocked:isUiBlockingGameInput,onMenuToggle:()=>void toggleMainMenu(),onNpcInteract:npc=>void handleNpcInteraction(npc),onMapChanged:setCurrentMap,onPrompt:setInteractionPrompt}); await game.start()}; if(!me.profile){await showAvatarCreator(me,p=>void start(p));return} await start(me.profile)} boot().catch(e=>{console.error(e);showLogin()});
+import './style.css';
+
+import {
+  devLogin,
+  getMe,
+  getToken,
+  setToken,
+} from './net/api';
+
+import { PixiGame } from './game/PixiGame';
+
+import {
+  handleNpcInteraction,
+  isUiBlockingGameInput,
+  setCurrentMap,
+  setDebugCoordinates,
+  setInteractionPrompt,
+  showAvatarCreator,
+  showHud,
+  showLogin,
+  toggleMainMenu,
+} from './ui/domUI';
+
+import { normalizeProfile } from './types/shared';
+
+async function boot() {
+  const params = new URLSearchParams(location.search);
+
+  const token = params.get('token');
+  if (token) {
+    setToken(token);
+    history.replaceState({}, document.title, location.pathname);
+  }
+
+  const devUserId = params.get('devUserId');
+  if (!getToken() && devUserId) {
+    await devLogin(devUserId);
+    history.replaceState({}, document.title, location.pathname);
+  }
+
+  if (!getToken()) {
+    showLogin();
+    return;
+  }
+
+  let me;
+
+  try {
+    me = await getMe();
+  } catch (e) {
+    console.error(e);
+    showLogin();
+    return;
+  }
+
+  const start = async (profile: any) => {
+    const normalizedProfile = normalizeProfile(profile);
+
+    showHud(normalizedProfile);
+
+    const canvas =
+      document.querySelector<HTMLCanvasElement>('#game-canvas')!;
+
+    const game = new PixiGame(canvas, normalizedProfile, {
+      isInputBlocked: isUiBlockingGameInput,
+      onMenuToggle: () => void toggleMainMenu(),
+      onNpcInteract: npc => void handleNpcInteraction(npc),
+      onMapChanged: setCurrentMap,
+      onPrompt: setInteractionPrompt,
+      onCoordinatesChanged: setDebugCoordinates,
+    });
+
+    await game.start();
+  };
+
+  if (!me.profile) {
+    await showAvatarCreator(me, profile => void start(profile));
+    return;
+  }
+
+  await start(me.profile);
+}
+
+boot().catch(e => {
+  console.error(e);
+  showLogin();
+});

@@ -1,0 +1,1662 @@
+===== apps/api/src/config/env.ts =====
+import dotenv from 'dotenv';
+dotenv.config();
+export const env = { port: Number(process.env.PORT ?? 4000), webUrl: process.env.WEB_URL ?? 'http://localhost:5173', mongoUri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/cardworld', jwtSecret: process.env.JWT_SECRET ?? 'dev-secret', discordClientId: process.env.DISCORD_CLIENT_ID ?? '', discordClientSecret: process.env.DISCORD_CLIENT_SECRET ?? '', discordRedirectUri: process.env.DISCORD_REDIRECT_URI ?? 'http://localhost:4000/auth/discord/callback' };
+
+
+===== apps/api/src/models/GameProfile.ts =====
+import mongoose, { Schema } from 'mongoose';
+const AvatarSchema = new Schema({ bodyId:{type:String,default:'default'}, faceId:{type:String,default:'neutral'}, hairId:{type:String,default:'short-side-tail'}, outfitId:{type:String,default:'plaid-idol'}, bottomId:{type:String,default:'default-pants'}, accessoryIds:{type:[String],default:['star-pin']}, paletteId:{type:String,default:'comet-blue'}, animationSetId:{type:String,default:'standard'} }, { _id:false, strict:false });
+const GameProfileSchema = new Schema({ userId:{type:String,required:true,unique:true,index:true}, displayName:{type:String,required:true}, avatar:{type:AvatarSchema,default:()=>({})}, currentMapId:{type:String,default:'town_square'}, position:{x:{type:Number,default:512},y:{type:Number,default:390}}, progressFlags:{type:[String],default:[]}, keyItems:{type:[String],default:[]}, currencies:{arcadeCoins:{type:Number,default:0}} }, { timestamps:true });
+export const GameProfile = mongoose.models.GameProfile || mongoose.model('GameProfile', GameProfileSchema);
+
+
+===== apps/api/src/models/User.ts =====
+import mongoose, { Schema } from 'mongoose';
+
+const CardSchema = new Schema({ name: String, rarity: String, count: { type: Number, default: 1 }, locked: Boolean, firstAcquiredAt: Date, lastAcquiredAt: Date }, { _id: false });
+const UserSchema = new Schema({ id: { type: String, index: true }, userId: { type: String, index: true }, discordId: { type: String, index: true }, displayName: String, cards: { type: [CardSchema], default: [] } }, { timestamps: true, strict: false });
+export const User = mongoose.models.User || mongoose.model('User', UserSchema);
+export default User;
+
+
+===== apps/api/src/routes/auth.ts =====
+import { Router } from 'express';
+import jwt from 'jsonwebtoken';
+import axios from 'axios';
+import { env } from '../config/env.js';
+
+export const authRouter = Router();
+function signToken(user: { userId: string; displayName: string }) { return jwt.sign(user, env.jwtSecret, { expiresIn: '30d' }); }
+
+authRouter.get('/dev', (req, res) => { const userId = String(req.query.userId ?? 'dev-user'); const displayName = String(req.query.displayName ?? `Dev ${userId}`); res.json({ token: signToken({ userId, displayName }) }); });
+
+authRouter.get('/discord/start', (_req, res) => {
+  if (!env.discordClientId) { res.redirect(`${env.webUrl}?token=${signToken({ userId: 'dev-discord', displayName: 'Dev Discord' })}`); return; }
+  const params = new URLSearchParams({ client_id: env.discordClientId, redirect_uri: env.discordRedirectUri, response_type: 'code', scope: 'identify' });
+  res.redirect(`https://discord.com/oauth2/authorize?${params.toString()}`);
+});
+
+authRouter.get('/discord/callback', async (req, res, next) => {
+  try {
+    const code = String(req.query.code ?? '');
+    const tokenRes = await axios.post('https://discord.com/api/oauth2/token', new URLSearchParams({ client_id: env.discordClientId, client_secret: env.discordClientSecret, grant_type: 'authorization_code', code, redirect_uri: env.discordRedirectUri }), { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    const accessToken = tokenRes.data.access_token;
+    const me = await axios.get('https://discord.com/api/users/@me', { headers: { Authorization: `Bearer ${accessToken}` } });
+    const userId = String(me.data.id); const displayName = String(me.data.global_name ?? me.data.username ?? `Player ${userId.slice(-4)}`);
+    res.redirect(`${env.webUrl}?token=${encodeURIComponent(signToken({ userId, displayName }))}`);
+  } catch (err) { next(err); }
+});
+
+
+===== apps/api/src/routes/game.ts =====
+import { Router } from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+import { env } from '../config/env.js';
+import { GameProfile } from '../models/GameProfile.js';
+import { User } from '../models/User.js';
+
+export const gameRouter = Router();
+
+type TokenPayload = { userId?: string; displayName?: string; id?: string; sub?: string; discordId?: string; username?: string };
+function auth(req: Request, res: Response, next: NextFunction) {
+  const header = req.headers.authorization ?? ''; const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) { res.status(401).json({ error: 'Missing bearer token' }); return; }
+  try {
+    const p = jwt.verify(token, env.jwtSecret) as TokenPayload;
+    const userId = String(p.userId ?? p.discordId ?? p.id ?? p.sub ?? '');
+    if (!userId) { res.status(401).json({ error: 'Token missing user id' }); return; }
+    res.locals.userId = userId; res.locals.displayName = p.displayName ?? p.username ?? `Player ${userId.slice(-4)}`; next();
+  } catch { res.status(401).json({ error: 'Invalid token' }); }
+}
+gameRouter.use(auth);
+function norm(profile: any) { const o = profile?.toObject ? profile.toObject() : profile; o.progressFlags ??= []; o.keyItems ??= []; o.currencies = { arcadeCoins: o.currencies?.arcadeCoins ?? 0 }; return o; }
+
+gameRouter.get('/me', async (_req, res, next) => { try { const userId=String(res.locals.userId); const profile=await GameProfile.findOne({userId}).lean(); res.json({ userId, displayName: res.locals.displayName, profile }); } catch(e){ next(e); } });
+gameRouter.post('/profile', async (req,res,next)=>{ try { const userId=String(res.locals.userId); const displayName=String(req.body.displayName ?? res.locals.displayName).slice(0,48); const profile=await GameProfile.findOneAndUpdate({userId},{$set:{userId,displayName,avatar:req.body.avatar ?? {}}},{new:true,upsert:true,setDefaultsOnInsert:true}); res.json(norm(profile)); } catch(e){ next(e); } });
+gameRouter.get('/inventory', async (_req,res,next)=>{ try { const userId=String(res.locals.userId); const u=await User.findOne({$or:[{id:userId},{userId},{discordId:userId},{discord_id:userId},{discordID:userId},{user_id:userId}]}).select('cards -_id').lean(); res.json((u?.cards ?? []).map((c:any)=>({...c,color:c.color ?? 'none'}))); } catch(e){ next(e); } });
+gameRouter.post('/progress', async (req,res,next)=>{ try { const userId=String(res.locals.userId); const p=req.body ?? {}; const add:any={}; const inc:any={}; const set:any={}; if(p.addFlags?.length) add.progressFlags={$each:p.addFlags}; if(p.addKeyItems?.length) add.keyItems={$each:p.addKeyItems}; if(typeof p.currenciesDelta?.arcadeCoins==='number') inc['currencies.arcadeCoins']=p.currenciesDelta.arcadeCoins; if(p.currentMapId) set.currentMapId=p.currentMapId; if(p.position) set.position=p.position; const update:any={}; if(Object.keys(add).length) update.$addToSet=add; if(Object.keys(inc).length) update.$inc=inc; if(Object.keys(set).length) update.$set=set; const profile=await GameProfile.findOneAndUpdate({userId},update,{new:true,upsert:true,setDefaultsOnInsert:true}); res.json(norm(profile)); } catch(e){ next(e); } });
+export default gameRouter;
+
+
+===== apps/api/src/server.ts =====
+import express from 'express';
+import cors from 'cors';
+import http from 'http';
+import mongoose from 'mongoose';
+import { env } from './config/env.js';
+import { authRouter } from './routes/auth.js';
+import { gameRouter } from './routes/game.js';
+import { setupSocket } from './socket/index.js';
+
+await mongoose.connect(env.mongoUri);
+const app = express();
+app.use(cors({ origin: env.webUrl, credentials: true }));
+app.use(express.json());
+app.use('/auth', authRouter);
+app.use('/game', gameRouter);
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => { console.error(error); res.status(500).json({ error: 'Internal server error' }); });
+const server = http.createServer(app); setupSocket(server);
+server.listen(env.port, () => console.log(`API listening on http://localhost:${env.port}`));
+
+
+===== apps/api/src/socket/index.ts =====
+import type { Server as HttpServer } from 'http';
+import { Server } from 'socket.io';
+import jwt from 'jsonwebtoken';
+import { env } from '../config/env.js';
+const states = new Map<string, any>();
+export function setupSocket(server: HttpServer) { const io = new Server(server, { cors: { origin: env.webUrl, credentials: true } });
+  io.use((socket,next)=>{ try { const token = String(socket.handshake.auth?.token ?? ''); const p = jwt.verify(token, env.jwtSecret) as any; socket.data.userId = p.userId; socket.data.displayName = p.displayName; next(); } catch { next(new Error('unauthorized')); } });
+  io.on('connection',(socket)=>{ const userId=socket.data.userId; const displayName=socket.data.displayName; socket.emit('presence:snapshot', [...states.values()]); socket.on('player:move',(s)=>{ const st={userId,displayName,avatar:s.avatar ?? {},...s}; states.set(userId,st); socket.broadcast.emit('player:moved',st); }); socket.on('disconnect',()=>{ states.delete(userId); socket.broadcast.emit('presence:left', userId); }); }); return io; }
+
+
+===== apps/api/src/types/shared.ts =====
+export interface ProgressPatch { addFlags?: string[]; addKeyItems?: string[]; currenciesDelta?: { arcadeCoins?: number }; currentMapId?: string; position?: { x: number; y: number }; }
+
+
+===== apps/web/src/audio/AudioManager.ts =====
+export class AudioManager { unlock(): void {} }
+
+
+===== apps/web/src/data/world.ts =====
+// apps/web/src/data/world.ts
+
+/*
+  World data with debug-friendly colliders.
+  After applying the matching PixiGame.ts patch:
+  - F2 toggles debug overlay
+  - Red = solid colliders
+  - Blue = door triggers
+  - Green = NPC interaction zones
+  - Yellow = player collider
+*/
+
+export type MapId =
+  | 'town_square'
+  | 'arcade'
+  | 'furniture_shop'
+  | 'armor_shop'
+  | 'card_shop'
+  | 'west_city';  
+
+export type NpcId =
+  | 'achan'
+  | 'pekora'
+  | 'raden'
+  | 'noel'
+  | 'fubuki';
+
+export interface Rect { x: number; y: number; w: number; h: number; }
+export interface SpawnPoint { x: number; y: number; }
+
+export interface MapObjectDef {
+  id: string;
+  name: string;
+  spritePath: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  collider?: Rect;
+  zIndex?: number;
+}
+export interface MapColliderDef {
+  id: string;
+  name: string;
+  rect: Rect;
+}
+export interface MapDef {
+  id: MapId;
+  name: string;
+  theme: number;
+  backgroundPath?: string;
+  objects?: MapObjectDef[];
+
+  // Solid rectangles for props drawn directly into the map background.
+  colliders?: MapColliderDef[];
+}
+
+export interface DoorDef {
+  id: string;
+  mapId: MapId;
+  trigger: Rect;
+  targetMapId: MapId;
+  spawn: SpawnPoint;
+  label: string;
+}
+
+export interface NpcDef {
+  id: NpcId;
+  name: string;
+  mapId: MapId;
+  spritePath: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  interactionRadius: number;
+  collider?: Rect;
+  flag: string;
+}
+
+export const maps: Record<MapId, MapDef> = {
+  town_square: {
+    id: 'town_square',
+    name: 'Town Square',
+    theme: 0x718285,
+    backgroundPath: '/assets/world/maps/town_square.png',
+    objects: [
+      {
+        id: 'arcade_building',
+        name: 'Arcade',
+        spritePath: '/assets/world/buildings/arcade.png',
+        x: 120,
+        y: 126,
+        w: 160,
+        h: 120,
+        collider: { x: 150, y: 126, w: 100, h: 82 },
+        zIndex: 10
+      },
+      {
+        id: 'furniture_shop_building',
+        name: 'Furniture Shop',
+        spritePath: '/assets/world/buildings/furniture-shop.png',
+        x: 360,
+        y: 126,
+        w: 170,
+        h: 120,
+        collider: { x: 390, y: 126, w: 100, h: 84 },
+        zIndex: 10
+      },
+      {
+        id: 'armor_shop_building',
+        name: 'Armor Shop',
+        spritePath: '/assets/world/buildings/armor-shop.png',
+        x: 610,
+        y: 126,
+        w: 170,
+        h: 120,
+        collider: { x: 640, y: 126, w: 100, h: 84 },
+        zIndex: 10
+      },
+      {
+        id: 'card_shop_building',
+        name: 'Card Shop',
+        spritePath: '/assets/world/buildings/card-shop.png',
+        x: 820,
+        y: 126,
+        w: 160,
+        h: 120,
+        collider: { x: 850, y: 126, w: 100 , h: 82 },
+        zIndex: 10
+      },
+      {
+        id: 'town_signpost',
+        name: 'Town Signpost',
+        spritePath: '/assets/world/props/signpost.png',
+        x: 460,
+        y: 470,
+        w: 64,
+        h: 96,
+        collider: { x: 484, y: 510, w: 16, h: 34 },
+        zIndex: 20
+      }
+      
+    ],
+    
+colliders: [
+    {
+      id: 'center_fountain',
+      name: 'Center Fountain',
+      rect: { x: 460, y: 300, w: 104, h: 82 }
+    },
+
+    {
+      id: 'parked_car_01',
+      name: 'Parked Car',
+      rect: { x: 720, y: 520, w: 96, h: 42 }
+    },
+
+    {
+      id: 'bench_01',
+      name: 'Bench',
+      rect: { x: 330, y: 470, w: 72, h: 24 }
+    }
+  ]
+  },
+
+  arcade: { id: 'arcade', name: 'Arcade', theme: 0x2f2555, objects: [] },
+  furniture_shop: { id: 'furniture_shop', name: 'Furniture Shop', theme: 0x5d4631, objects: [] },
+  armor_shop: { id: 'armor_shop', name: 'Armor Shop', theme: 0x3f4656, objects: [] },
+  card_shop: { id: 'card_shop', name: 'Card Shop', theme: 0x285656, objects: [] },
+  west_city: { id: 'west_city', name: 'West City', theme: 0x5f3b2e, objects: [] }
+};
+
+export const doors: DoorDef[] = [
+  {
+    id: 'town_to_arcade',
+    mapId: 'town_square',
+    trigger: { x: 175, y: 210, w: 50, h: 50 },
+    targetMapId: 'arcade',
+    spawn: { x: 512, y: 620 },
+    label: 'Arcade'
+  },
+  {
+    id: 'town_to_furniture_shop',
+    mapId: 'town_square',
+    trigger: { x: 420, y: 210, w: 52, h: 50 },
+    targetMapId: 'furniture_shop',
+    spawn: { x: 512, y: 620 },
+    label: 'Furniture Shop'
+  },
+  {
+    id: 'town_to_armor_shop',
+    mapId: 'town_square',
+    trigger: { x: 668, y: 210, w: 52, h: 50 },
+    targetMapId: 'armor_shop',
+    spawn: { x: 512, y: 620 },
+    label: 'Armor Shop'
+  },
+  {
+    id: 'town_to_card_shop',
+    mapId: 'town_square',
+    trigger: { x: 875, y: 210, w: 50, h: 50 },
+    targetMapId: 'card_shop',
+    spawn: { x: 512, y: 620 },
+    label: 'Card Shop'
+  },
+
+  {
+    id: 'arcade_to_town',
+    mapId: 'arcade',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 200, y: 288 },
+    label: 'Exit'
+  },
+  {
+    id: 'furniture_shop_to_town',
+    mapId: 'furniture_shop',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 446, y: 288 },
+    label: 'Exit'
+  },
+  {
+    id: 'armor_shop_to_town',
+    mapId: 'armor_shop',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 694, y: 288 },
+    label: 'Exit'
+  },
+  {
+    id: 'card_shop_to_town',
+    mapId: 'card_shop',
+    trigger: { x: 448, y: 650, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 900, y: 288 },
+    label: 'Exit'
+  },
+  
+{
+  id: 'town_to_west_city',
+  mapId: 'town_square',
+  trigger: { x: 24, y: 300, w: 48, h: 1400 },
+  targetMapId: 'west_city',
+  spawn: { x: 510, y: 542 },
+  label: 'West City'
+},
+
+  {
+    id: 'west_city_to_town',
+    mapId: 'west_city',
+    trigger: { x: 448, y: 600, w: 128, h: 36 },
+    targetMapId: 'town_square',
+    spawn: { x: 126, y: 350 },
+    label: 'Exit'
+  }
+];
+
+export const npcs: NpcDef[] = [
+  {
+    id: 'achan',
+    name: 'A-chan',
+    mapId: 'town_square',
+    spritePath: '/assets/world/npcs/achan.png',
+    x: 512,
+    y: 390,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'talked_to_achan_intro'
+  },
+  {
+    id: 'pekora',
+    name: 'Pekora',
+    mapId: 'arcade',
+    spritePath: '/assets/world/npcs/pekora.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_arcade'
+  },
+  {
+    id: 'raden',
+    name: 'Raden',
+    mapId: 'furniture_shop',
+    spritePath: '/assets/world/npcs/raden.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_furniture_shop'
+  },
+  {
+    id: 'noel',
+    name: 'Noel',
+    mapId: 'armor_shop',
+    spritePath: '/assets/world/npcs/noel.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_armor_shop'
+  },
+  {
+    id: 'fubuki',
+    name: 'Fubuki',
+    mapId: 'card_shop',
+    spritePath: '/assets/world/npcs/fubuki.png',
+    x: 512,
+    y: 330,
+    w: 32,
+    h: 48,
+    interactionRadius: 64,
+    flag: 'learned_card_shop'
+  }
+];
+
+export const facilityFlags = [
+  'learned_card_shop',
+  'learned_arcade',
+  'learned_furniture_shop',
+  'learned_armor_shop'
+] as const;
+
+export function questComplete(flags: string[]): boolean {
+  return facilityFlags.every((flag) => flags.includes(flag));
+}
+
+
+===== apps/web/src/entities/AvatarSprite.ts =====
+import { Assets, Container, Rectangle, Sprite, Text, Texture } from 'pixi.js'; import type { AvatarLoadout, AvatarPartsManifest } from '../types/shared'; import { normalizeAvatarLoadout } from '../types/shared';
+let manifestP:Promise<AvatarPartsManifest>|null=null; const loadManifest=()=>manifestP??=fetch('/assets/avatar/manifests/avatar-parts.json').then(r=>r.json()); type Dir='down'|'up'|'left'|'right';
+export class AvatarSprite extends Container{private avatar:AvatarLoadout; private layers:{base:Texture;sprite:Sprite}[]=[]; private elapsed=0; private moving=false; private dir:Dir='down'; private lc=new Container(); private label:Text; constructor(public userId:string,name:string,avatar:AvatarLoadout){super(); this.avatar=normalizeAvatarLoadout(avatar); this.label=new Text({text:name,style:{fill:0xffffff,fontSize:11}}); this.label.anchor.set(.5,1); this.label.y=-28; this.lc.scale.set(2); this.lc.pivot.set(16,24); this.addChild(this.lc,this.label); void this.setAvatar(this.avatar)} async setAvatar(a:AvatarLoadout){this.avatar=normalizeAvatarLoadout(a); const m=await loadManifest(); const ids=[['bodies',this.avatar.bodyId],['faces',this.avatar.faceId],['bottoms',this.avatar.bottomId],['hair',this.avatar.hairId],['outfits',this.avatar.outfitId],...this.avatar.accessoryIds.filter(x=>x!=='none').map(x=>['accessories',x])]; const layers=[] as {base:Texture;sprite:Sprite}[]; for(const [group,id] of ids){const part=(m as any)[group].find((p:any)=>p.id===id); if(!part)continue; const t=await Assets.load<Texture>(part.path); layers.push({base:t,sprite:new Sprite(t)})} this.lc.removeChildren(); this.layers=layers; for(const l of layers)this.lc.addChild(l.sprite); this.apply(0,m)} update(moving:boolean,avatar:AvatarLoadout,dt:number,dir?:Dir){this.moving=moving;if(dir)this.dir=dir;this.elapsed+=dt;if(JSON.stringify(normalizeAvatarLoadout(avatar))!==JSON.stringify(this.avatar))void this.setAvatar(avatar); void loadManifest().then(m=>{const a=m.animations[`${this.moving?'walk':'idle'}_${this.dir}`]??m.animations.idle_down; this.apply(Math.floor(this.elapsed*a.fps)%a.frames,m)})} private apply(i:number,m:AvatarPartsManifest){const a=m.animations[`${this.moving?'walk':'idle'}_${this.dir}`]??m.animations.idle_down; const frame=new Rectangle(i*m.frameWidth,a.row*m.frameHeight,m.frameWidth,m.frameHeight); for(const l of this.layers)l.sprite.texture=new Texture({source:l.base.source,frame})}}
+
+
+===== apps/web/src/game/Input.ts =====
+export class Input{private keys=new Set<string>(); private pressed=new Set<string>(); constructor(){window.addEventListener('keydown',e=>{const k=e.key.toLowerCase(); if(!this.keys.has(k)) this.pressed.add(k); this.keys.add(k)}); window.addEventListener('keyup',e=>this.keys.delete(e.key.toLowerCase()))} consume(k:string){k=k.toLowerCase(); const h=this.pressed.has(k); if(h)this.pressed.delete(k); return h} get left(){return this.keys.has('arrowleft')||this.keys.has('a')} get right(){return this.keys.has('arrowright')||this.keys.has('d')} get up(){return this.keys.has('arrowup')||this.keys.has('w')} get down(){return this.keys.has('arrowdown')||this.keys.has('s')} get running(){return this.keys.has('shift')}}
+
+
+===== apps/web/src/game/PixiGame.ts =====
+import { Application, Assets, Container, Graphics, Sprite, Text } from 'pixi.js';
+import { Input } from './Input';
+import { AvatarSprite } from '../entities/AvatarSprite';
+import { connectGameSocket, type GameSocket } from '../net/socket';
+import type { GameProfile, OnlinePlayerState } from '../types/shared';
+import { normalizeAvatarLoadout } from '../types/shared';
+import { doors, maps, npcs, type MapId, type NpcDef, type Rect } from '../data/world';
+import { initDevtools } from '@pixi/devtools';
+/*
+  Debug controls:
+  - Press F2 to toggle collider/debug overlay while playing.
+  - Red = solid colliders
+  - Blue = door triggers
+  - Green = NPC interaction areas
+  - Yellow = player collision box
+*/
+const START_WITH_DEBUG_COLLIDERS = true;
+const TILE_RENDER_SCALE = 2;
+const MAP_PIXEL_WIDTH = 2048;
+const MAP_PIXEL_HEIGHT = 1408;
+
+
+// Tune these until the movement border feels right.
+const PLAYER_BOUND_LEFT = 24;
+const PLAYER_BOUND_RIGHT = 24;
+const PLAYER_BOUND_TOP = 12;
+const PLAYER_BOUND_BOTTOM = 48;
+
+export interface PixiGameCallbacks {
+  isInputBlocked: () => boolean;
+  onMenuToggle: () => void;
+  onNpcInteract: (npc: NpcDef) => void;
+  onMapChanged?: (mapId: MapId) => void;
+  onPrompt?: (text: string | null) => void;
+
+  // Debug UI: player feet/base coordinates.
+  onCoordinatesChanged?: (x: number, y: number, mapId: MapId) => void;
+}
+
+function safeMapId(value: string | undefined): MapId {
+  return value && value in maps ? value as MapId : 'town_square';
+}
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+export class PixiGame {
+  private app = new Application();
+  private world = new Container();
+  private floorLayer = new Container();
+  private objectLayer = new Container();
+  private npcLayer = new Container();
+  private debugLayer = new Container();
+  private input = new Input();
+  private socket: GameSocket | null = null;
+  private players = new Map<string, AvatarSprite>();
+  private local: OnlinePlayerState;
+  private currentMapId: MapId;
+  private transitionCooldown = 0;
+  private debugColliders = START_WITH_DEBUG_COLLIDERS;
+
+  constructor(private canvas: HTMLCanvasElement, profile: GameProfile, private callbacks: PixiGameCallbacks) {
+    const mapId = safeMapId(profile.currentMapId);
+    const oldMapWasValid = mapId === profile.currentMapId;
+
+    this.currentMapId = mapId;
+    this.local = {
+      userId: profile.userId,
+      displayName: profile.displayName,
+      mapId,
+      x: oldMapWasValid ? profile.position.x : 512,
+      y: oldMapWasValid ? profile.position.y : 390,
+      direction: 'down',
+      moving: false,
+      avatar: normalizeAvatarLoadout(profile.avatar)
+    };
+
+    // If an old saved position is inside a new collider, move to a safe spawn.
+    if (this.collidesAt(this.local.x, this.local.y)) {
+      this.local.x = 512;
+      this.local.y = 390;
+    }
+  }
+
+  async start(): Promise<void> {
+    await this.app.init({ canvas: this.canvas, background: '#15202b', resizeTo: window, antialias: false });
+    if (import.meta.env.DEV) {
+    initDevtools({ app: this.app });
+
+      // Optional compatibility globals for older Pixi inspector-style tools.
+      globalThis.__PIXI_APP__ = this.app;
+      globalThis.__PIXI_STAGE__ = this.app.stage;
+      globalThis.__PIXI_RENDERER__ = this.app.renderer;
+    }
+    this.world.addChild(this.floorLayer, this.objectLayer, this.npcLayer, this.debugLayer);
+    this.app.stage.addChild(this.world);
+
+    this.loadMap(this.currentMapId, { x: this.local.x, y: this.local.y });
+
+    const sprite = new AvatarSprite(this.local.userId, this.local.displayName, this.local.avatar);
+    this.players.set(this.local.userId, sprite);
+    this.world.addChild(sprite);
+
+    this.socket = connectGameSocket();
+    this.app.ticker.add((ticker) => this.update(ticker.deltaMS / 1000));
+  }
+
+  private loadMap(id: MapId, spawn: { x: number; y: number }): void {
+    const mapId = safeMapId(id);
+    this.currentMapId = mapId;
+    this.local.mapId = mapId;
+    this.local.x = spawn.x;
+    this.local.y = spawn.y;
+
+    // If the door spawn is inside a collider, nudge the player downward first,
+    // then fall back to the center of the map.
+    if (this.collidesAt(this.local.x, this.local.y)) {
+      const nudged = { x: this.local.x, y: this.local.y + 48 };
+      if (!this.collidesAt(nudged.x, nudged.y)) {
+        this.local.x = nudged.x;
+        this.local.y = nudged.y;
+      } else {
+        this.local.x = 512;
+        this.local.y = mapId === 'town_square' ? 390 : 620;
+      }
+    }
+
+    this.floorLayer.removeChildren();
+    this.objectLayer.removeChildren();
+    this.npcLayer.removeChildren();
+    this.debugLayer.removeChildren();
+
+    this.drawFloor(mapId);
+    void this.drawMapObjects(mapId);
+    void this.drawNpcs(mapId);
+    this.drawDebug(mapId);
+
+    this.callbacks.onMapChanged?.(mapId);
+  }
+
+private drawFloor(id: MapId): void {
+  const map = maps[id] ?? maps.town_square;
+  const theme = map.theme;
+
+  // If this map has a Tiled-exported background PNG, use it instead of
+  // drawing the old checkerboard/prototype floor.
+  if (map.backgroundPath) {
+    void Assets.load(map.backgroundPath).then((texture) => {
+      if (this.currentMapId !== id) return;
+
+      const background = new Sprite(texture);
+      background.x = 0;
+      background.y = 0;
+
+      background.scale.set(TILE_RENDER_SCALE);
+      this.floorLayer.addChild(background);
+    });
+
+    return;
+  }
+
+  // Fallback prototype floor for maps without a backgroundPath.
+  const g = new Graphics();
+
+  for (let y = 0; y < 22; y++) {
+    for (let x = 0; x < 32; x++) {
+      g.rect(x * 32, y * 32, 32, 32).fill((x + y) % 2 ? theme : theme + 0x080808);
+    }
+  }
+
+  if (id !== 'town_square') {
+    g.rect(112, 92, 800, 540).fill(theme + 0x101010);
+    g.rect(448, 650, 128, 36).fill(0x111827);
+
+    const title = new Text({
+      text: map.name,
+      style: { fill: 0xffffff, fontSize: 20 }
+    });
+
+    title.anchor.set(0.5);
+    title.position.set(512, 136);
+    this.floorLayer.addChild(title);
+  }
+
+  this.floorLayer.addChild(g);
+}
+
+  private async drawMapObjects(id: MapId): Promise<void> {
+    const map = maps[id] ?? maps.town_square;
+    const objects = [...(map.objects ?? [])].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+
+    for (const object of objects) {
+      try {
+        const texture = await Assets.load(object.spritePath);
+        if (this.currentMapId !== id) return;
+
+        const sprite = new Sprite(texture);
+        sprite.x = object.x;
+        sprite.y = object.y;
+        sprite.width = object.w;
+        sprite.height = object.h;
+        this.objectLayer.addChild(sprite);
+
+        if (id === 'town_square') {
+          const label = new Text({ text: object.name, style: { fill: 0xffffff, fontSize: 12 } });
+          label.anchor.set(0.5);
+          label.position.set(object.x + object.w / 2, object.y - 8);
+          this.objectLayer.addChild(label);
+        }
+      } catch (error) {
+        console.warn(`Failed to load world object sprite: ${object.spritePath}`, error);
+      }
+    }
+  }
+
+  private async drawNpcs(id: MapId): Promise<void> {
+    for (const npc of npcs.filter((item) => item.mapId === id)) {
+      const container = new Container();
+
+      try {
+        const texture = await Assets.load(npc.spritePath);
+        if (this.currentMapId !== id) return;
+
+        const sprite = new Sprite(texture);
+        sprite.anchor.set(0.5, 1);
+        sprite.width = npc.w;
+        sprite.height = npc.h;
+        container.addChild(sprite);
+      } catch (error) {
+        console.warn(`Failed to load NPC sprite: ${npc.spritePath}`, error);
+        const g = new Graphics();
+        g.circle(0, -24, 16).fill(0x5fd8ff);
+        g.rect(-8, -20, 16, 28).fill(0x2d4d90);
+        container.addChild(g);
+      }
+
+      const label = new Text({ text: npc.name, style: { fill: 0xffffff, fontSize: 11 } });
+      label.anchor.set(0.5, 1);
+      label.y = -npc.h - 4;
+      container.addChild(label);
+      container.position.set(npc.x, npc.y);
+      this.npcLayer.addChild(container);
+    }
+  }
+
+  private redrawDebug(): void {
+    this.debugLayer.removeChildren();
+    this.drawDebug(this.currentMapId);
+  }
+
+  private drawDebug(id: MapId): void {
+    if (!this.debugColliders) return;
+
+    const g = new Graphics();
+
+    // Solid colliders: red.
+    for (const collider of this.getSolidColliders()) {
+      g.rect(collider.x, collider.y, collider.w, collider.h).fill(0xff0000, 0.28);
+      g.rect(collider.x, collider.y, collider.w, collider.h).stroke({ color: 0xff3333, width: 2 });
+    }
+
+    // Door triggers: blue.
+    for (const door of doors.filter((item) => item.mapId === id)) {
+      g.rect(door.trigger.x, door.trigger.y, door.trigger.w, door.trigger.h).fill(0x3399ff, 0.28);
+      g.rect(door.trigger.x, door.trigger.y, door.trigger.w, door.trigger.h).stroke({ color: 0x66ccff, width: 2 });
+    }
+
+    // NPC interaction zone: green square approximation.
+    for (const npc of npcs.filter((item) => item.mapId === id)) {
+      g.rect(
+        npc.x - npc.interactionRadius,
+        npc.y - npc.interactionRadius,
+        npc.interactionRadius * 2,
+        npc.interactionRadius * 2
+      ).fill(0x00ff66, 0.12);
+      g.rect(
+        npc.x - npc.interactionRadius,
+        npc.y - npc.interactionRadius,
+        npc.interactionRadius * 2,
+        npc.interactionRadius * 2
+      ).stroke({ color: 0x00ff66, width: 1 });
+    }
+
+    // Player collider: yellow.
+    const player = this.playerColliderAt(this.local.x, this.local.y);
+    g.rect(player.x, player.y, player.w, player.h).fill(0xffff00, 0.35);
+    g.rect(player.x, player.y, player.w, player.h).stroke({ color: 0xffff00, width: 2 });
+
+    const label = new Text({
+      text: 'DEBUG COLLIDERS ON - F2 toggles overlay',
+      style: { fill: 0xffff66, fontSize: 14, fontWeight: 'bold' }
+    });
+    label.position.set(this.local.x - 180, this.local.y - 160);
+    this.debugLayer.addChild(g, label);
+  }
+
+private playerColliderAt(x: number, y: number): Rect {
+  const width = 22;
+
+
+  // Player x/y is the avatar's base/feet position.
+  // These values define the solid body area used for map/object collision.
+  const topHeight = 35;
+  const bottomOffset = 35;
+
+  return {
+    x: x - width / 2,
+    y: y - topHeight,
+    w: width,
+    h: topHeight + bottomOffset
+  };
+}
+
+private getSolidColliders(): Rect[] {
+  const map = maps[this.currentMapId] ?? maps.town_square;
+
+  const mapColliders = (map.colliders ?? [])
+    .map((collider) => collider.rect);
+
+  const objectColliders = (map.objects ?? [])
+    .filter((object) => Boolean(object.collider))
+    .map((object) => object.collider!);
+
+  const npcColliders = npcs
+    .filter((npc) => npc.mapId === this.currentMapId && Boolean(npc.collider))
+    .map((npc) => npc.collider!);
+
+  return [...mapColliders, ...objectColliders, ...npcColliders];
+}
+
+  private collidesAt(x: number, y: number): boolean {
+    const player = this.playerColliderAt(x, y);
+    return this.getSolidColliders().some((collider) => rectsOverlap(player, collider));
+  }
+
+  private nearestNpc(): NpcDef | null {
+    let best: NpcDef | null = null;
+    let bestDistance = 9999;
+
+    for (const npc of npcs.filter((item) => item.mapId === this.currentMapId)) {
+      const distance = Math.hypot(npc.x - this.local.x, npc.y - this.local.y);
+      if (distance < npc.interactionRadius && distance < bestDistance) {
+        best = npc;
+        bestDistance = distance;
+      }
+    }
+
+    return best;
+  }
+
+  private checkDoor(): void {
+    if (this.transitionCooldown > 0) return;
+
+    const door = doors.find((item) =>
+      item.mapId === this.currentMapId &&
+      this.local.x >= item.trigger.x &&
+      this.local.x <= item.trigger.x + item.trigger.w &&
+      this.local.y >= item.trigger.y &&
+      this.local.y <= item.trigger.y + item.trigger.h
+    );
+
+    if (!door) return;
+    this.transitionCooldown = 0.55;
+    this.loadMap(door.targetMapId, door.spawn);
+  }
+
+  private update(deltaSeconds: number): void {
+    this.transitionCooldown = Math.max(0, this.transitionCooldown - deltaSeconds);
+
+    if (this.input.consume('f2')) {
+      this.debugColliders = !this.debugColliders;
+      this.redrawDebug();
+    }
+
+    if (this.input.consume('i')) this.callbacks.onMenuToggle();
+
+    const blocked = this.callbacks.isInputBlocked();
+
+    if (!blocked && this.input.consume('e')) {
+      const npc = this.nearestNpc();
+      if (npc) this.callbacks.onNpcInteract(npc);
+    }
+
+    const npc = this.nearestNpc();
+    this.callbacks.onPrompt?.(!blocked && npc ? `Press E: Talk to ${npc.name}` : null);
+
+    let dx = 0;
+    let dy = 0;
+
+    if (!blocked) {
+      if (this.input.left) { dx -= 1; this.local.direction = 'left'; }
+      if (this.input.right) { dx += 1; this.local.direction = 'right'; }
+      if (this.input.up) { dy -= 1; this.local.direction = 'up'; }
+      if (this.input.down) { dy += 1; this.local.direction = 'down'; }
+    }
+
+    const speed = this.input.running ? 200 : 160;
+    if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
+
+    this.local.moving = Boolean(dx || dy);
+
+const nextX = Math.max(
+  PLAYER_BOUND_LEFT,
+  Math.min(
+    MAP_PIXEL_WIDTH - PLAYER_BOUND_RIGHT,
+    this.local.x + dx * speed * deltaSeconds
+  )
+);
+
+const nextY = Math.max(
+  PLAYER_BOUND_TOP,
+  Math.min(
+    MAP_PIXEL_HEIGHT - PLAYER_BOUND_BOTTOM,
+    this.local.y + dy * speed * deltaSeconds
+  )
+);
+
+if (!this.collidesAt(nextX, this.local.y)) this.local.x = nextX;
+if (!this.collidesAt(this.local.x, nextY)) this.local.y = nextY;
+
+if (!blocked) this.checkDoor();
+
+this.callbacks.onCoordinatesChanged?.(
+  this.local.x,
+  this.local.y,
+  this.currentMapId
+);
+    const sprite = this.players.get(this.local.userId);
+    if (sprite) {
+      sprite.position.set(this.local.x, this.local.y);
+      sprite.update(this.local.moving, this.local.avatar, deltaSeconds, this.local.direction);
+      this.world.pivot.set(sprite.x - this.app.screen.width / 2, sprite.y - this.app.screen.height / 2);
+    }
+
+    if (this.debugColliders) this.redrawDebug();
+  }
+}
+
+
+===== apps/web/src/main.ts =====
+import './style.css';
+
+import {
+  devLogin,
+  getMe,
+  getToken,
+  setToken,
+} from './net/api';
+
+import { PixiGame } from './game/PixiGame';
+
+import {
+  handleNpcInteraction,
+  isUiBlockingGameInput,
+  setCurrentMap,
+  setDebugCoordinates,
+  setInteractionPrompt,
+  showAvatarCreator,
+  showHud,
+  showLogin,
+  toggleMainMenu,
+} from './ui/domUI';
+
+import { normalizeProfile } from './types/shared';
+
+async function boot() {
+  const params = new URLSearchParams(location.search);
+
+  const token = params.get('token');
+  if (token) {
+    setToken(token);
+    history.replaceState({}, document.title, location.pathname);
+  }
+
+  const devUserId = params.get('devUserId');
+  if (!getToken() && devUserId) {
+    await devLogin(devUserId);
+    history.replaceState({}, document.title, location.pathname);
+  }
+
+  if (!getToken()) {
+    showLogin();
+    return;
+  }
+
+  let me;
+
+  try {
+    me = await getMe();
+  } catch (e) {
+    console.error(e);
+    showLogin();
+    return;
+  }
+
+  const start = async (profile: any) => {
+    const normalizedProfile = normalizeProfile(profile);
+
+    showHud(normalizedProfile);
+
+    const canvas =
+      document.querySelector<HTMLCanvasElement>('#game-canvas')!;
+
+    const game = new PixiGame(canvas, normalizedProfile, {
+      isInputBlocked: isUiBlockingGameInput,
+      onMenuToggle: () => void toggleMainMenu(),
+      onNpcInteract: npc => void handleNpcInteraction(npc),
+      onMapChanged: setCurrentMap,
+      onPrompt: setInteractionPrompt,
+      onCoordinatesChanged: setDebugCoordinates,
+    });
+
+    await game.start();
+  };
+
+  if (!me.profile) {
+    await showAvatarCreator(me, profile => void start(profile));
+    return;
+  }
+
+  await start(me.profile);
+}
+
+boot().catch(e => {
+  console.error(e);
+  showLogin();
+});
+
+===== apps/web/src/net/api.ts =====
+import type { GameProfile, MeResponse, ProgressPatch } from '../types/shared';
+const API_URL=import.meta.env.VITE_API_URL??'http://localhost:4000'; const KEY='cardworld_token';
+export const getToken=()=>localStorage.getItem(KEY); export const setToken=(t:string)=>localStorage.setItem(KEY,t); export const clearToken=()=>localStorage.removeItem(KEY); export const discordLoginUrl=()=>`${API_URL}/auth/discord/start`;
+async function request<T>(path:string, init:RequestInit={}):Promise<T>{const h=new Headers(init.headers); h.set('Content-Type','application/json'); const t=getToken(); if(t) h.set('Authorization',`Bearer ${t}`); const r=await fetch(`${API_URL}${path}`,{...init,headers:h}); if(!r.ok) throw new Error(`${path} ${r.status}`); return r.json() as Promise<T>}
+export async function devLogin(userId:string){const r=await request<{token:string}>(`/auth/dev?userId=${encodeURIComponent(userId)}`); setToken(r.token)}
+export const getMe=()=>request<MeResponse>('/game/me');
+export const createOrUpdateProfile=(body:{displayName:string;avatar:unknown})=>request<GameProfile>('/game/profile',{method:'POST',body:JSON.stringify(body)});
+export const getInventory=()=>request<CardStack[]>('/game/inventory');
+import type { CardStack } from '../types/shared';
+export const updateProgress=(patch:ProgressPatch)=>request<GameProfile>('/game/progress',{method:'POST',body:JSON.stringify(patch)});
+
+
+===== apps/web/src/net/socket.ts =====
+import { io, type Socket } from 'socket.io-client'; import { getToken } from './api';
+const API_URL=import.meta.env.VITE_API_URL??'http://localhost:4000'; export type GameSocket=Socket; export function connectGameSocket(){return io(API_URL,{auth:{token:getToken()}})}
+
+
+===== apps/web/src/types/pixi-devtools.d.ts =====
+import type { Application, Container, Renderer } from 'pixi.js';
+
+declare global {
+  // Official/manual PixiJS DevTools hook.
+  // Used by the PixiJS DevTools browser extension.
+  // See official setup: window.__PIXI_DEVTOOLS__ = { app }
+  // or initDevtools({ app }).
+  var __PIXI_DEVTOOLS__: {
+    app?: Application;
+    stage?: Container;
+    renderer?: Renderer;
+  } | undefined;
+
+  // Compatibility hooks for older Pixi inspector/devtools extensions.
+  var __PIXI_APP__: Application | undefined;
+  var __PIXI_STAGE__: Container | undefined;
+  var __PIXI_RENDERER__: Renderer | undefined;
+}
+
+export {};
+
+===== apps/web/src/types/shared.ts =====
+export type CardColor='white'|'green'|'red'|'blue'|'purple'|'yellow'|'grey'|'support'|'mixed'|'typo'|'none';
+export interface CardStack{name:string;rarity:string;count:number;locked?:boolean;firstAcquiredAt?:string;lastAcquiredAt?:string;color?:CardColor}
+export interface AvatarLoadout{bodyId:string;faceId:string;hairId:string;outfitId:string;bottomId:string;accessoryIds:string[];paletteId:string;animationSetId:string;body?:string;hair?:string;outfit?:string;bottom?:string;accessory?:string;palette?:string}
+export interface GameProfile{userId:string;displayName:string;avatar:AvatarLoadout;currentMapId:string;position:{x:number;y:number};progressFlags:string[];keyItems:string[];currencies:{arcadeCoins:number}}
+export interface MeResponse{userId:string;displayName:string;profile:GameProfile|null}
+export interface OnlinePlayerState{userId:string;displayName:string;mapId:string;x:number;y:number;direction:'down'|'up'|'left'|'right';moving:boolean;avatar:AvatarLoadout}
+export interface AvatarPartDefinition{id:string;name:string;path:string;previewPath:string;unlockType:string}
+export interface AvatarPartsManifest{version:number;frameWidth:number;frameHeight:number;animations:Record<string,{row:number;frames:number;fps:number}>;layers:string[];bodies:AvatarPartDefinition[];faces:AvatarPartDefinition[];hair:AvatarPartDefinition[];outfits:AvatarPartDefinition[];bottoms:AvatarPartDefinition[];accessories:AvatarPartDefinition[];palettes:{id:string;name:string;primary:string}[]}
+export interface ProgressPatch{addFlags?:string[];addKeyItems?:string[];currenciesDelta?:{arcadeCoins?:number};currentMapId?:string;position?:{x:number;y:number}}
+export function normalizeAvatarLoadout(i?:Partial<AvatarLoadout>|null):AvatarLoadout{return{bodyId:i?.bodyId??i?.body??'default',faceId:i?.faceId??'neutral',hairId:i?.hairId??i?.hair??'short-side-tail',outfitId:i?.outfitId??i?.outfit??'plaid-idol',bottomId:i?.bottomId??i?.bottom??'default-pants',accessoryIds:i?.accessoryIds?.length?i.accessoryIds:(i?.accessory?[i.accessory]:['star-pin']),paletteId:i?.paletteId??i?.palette??'comet-blue',animationSetId:i?.animationSetId??'standard'}}
+export function normalizeProfile(p:GameProfile):GameProfile{return{...p,avatar:normalizeAvatarLoadout(p.avatar),progressFlags:p.progressFlags??[],keyItems:p.keyItems??[],currencies:{arcadeCoins:p.currencies?.arcadeCoins??0}}}
+
+
+===== apps/web/src/ui/domUI.ts =====
+import { clearToken, createOrUpdateProfile, discordLoginUrl, getInventory, updateProgress } from '../net/api';
+import { maps, questComplete, type MapId, type NpcDef } from '../data/world';
+import type {
+  AvatarLoadout,
+  AvatarPartsManifest,
+  CardColor,
+  CardStack,
+  GameProfile,
+  MeResponse,
+  ProgressPatch
+} from '../types/shared';
+import { normalizeAvatarLoadout, normalizeProfile } from '../types/shared';
+
+const root = document.querySelector<HTMLDivElement>('#ui-root');
+if (!root) throw new Error('Missing #ui-root');
+
+const IMAGE_BASE = (import.meta.env.VITE_IMAGE_BASE ?? 'http://152.69.195.48/images').replace(/\/$/, '');
+const AVATAR_MANIFEST_URL = '/assets/avatar/manifests/avatar-parts.json';
+const PAGE_SIZE = 24;
+
+const RARITY_ORDER: Record<string, number> = {
+  XMAS: 1, VAL: 2, EAS: 3, C: 4, U: 5, R: 6, S: 7, RR: 8, OC: 9, SR: 10,
+  OSR: 11, COL: 12, P: 13, SP: 14, UP: 15, SY: 16, UR: 17, OUR: 18, HR: 19,
+  BDAY: 20, SEC: 21, ORI: 22, EV: 23
+};
+
+const COLORS: Array<'all' | CardColor> = [
+  'all', 'white', 'green', 'red', 'blue', 'purple', 'yellow', 'grey',
+  'support', 'mixed', 'typo', 'none'
+];
+
+const COLOR_ORDER: Record<CardColor, number> = {
+  white: 1, green: 2, red: 3, blue: 4, purple: 5, yellow: 6, grey: 7,
+  support: 8, mixed: 9, typo: 10, none: 11
+};
+
+const RARITIES = [
+  'ALL', 'XMAS', 'VAL', 'EAS', 'C', 'U', 'R', 'S', 'RR', 'OC', 'SR', 'COL',
+  'OSR', 'P', 'SP', 'UP', 'SY', 'UR', 'OUR', 'HR', 'BDAY', 'SEC', 'ORI', 'EV'
+];
+
+type MainTab = 'binder' | 'quests' | 'items' | 'avatar' | 'system';
+type AvatarTab = 'hair' | 'outfits' | 'bottoms' | 'accessories' | 'palettes';
+
+let profileState: GameProfile | null = null;
+let menuOpen = false;
+let dialogueOpen = false;
+let activeTab: MainTab = 'binder';
+let activeDialogueAdvance: (() => void) | null = null;
+
+function esc(value: string): string {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
+}
+
+function cardColor(card: CardStack): CardColor {
+  return card.color ?? 'none';
+}
+
+function cardImageUrl(card: CardStack): string {
+  return `${IMAGE_BASE}/${encodeURIComponent(card.rarity)}/${encodeURIComponent(card.name)}.png`;
+}
+
+function rarityRank(rarity: string): number {
+  return RARITY_ORDER[String(rarity).toUpperCase()] ?? 0;
+}
+
+function timeValue(value?: string): number {
+  if (!value) return 0;
+  const time = new Date(value).getTime();
+  return Number.isFinite(time) ? time : 0;
+}
+
+async function loadAvatarManifest(): Promise<AvatarPartsManifest> {
+  const response = await fetch(AVATAR_MANIFEST_URL);
+  if (!response.ok) throw new Error('Failed to load avatar manifest');
+  return response.json() as Promise<AvatarPartsManifest>;
+}
+
+function previewPath(manifest: AvatarPartsManifest, layer: AvatarTab, id: string): string | null {
+  if (layer === 'hair') return manifest.hair.find((part) => part.id === id)?.previewPath ?? null;
+  if (layer === 'outfits') return manifest.outfits.find((part) => part.id === id)?.previewPath ?? null;
+  if (layer === 'bottoms') return manifest.bottoms.find((part) => part.id === id)?.previewPath ?? null;
+  if (layer === 'accessories') return manifest.accessories.find((part) => part.id === id)?.previewPath ?? null;
+  return null;
+}
+
+function paletteColor(manifest: AvatarPartsManifest, paletteId: string): string {
+  return manifest.palettes.find((palette) => palette.id === paletteId)?.primary ?? '#5fd8ff';
+}
+
+function avatarPreviewHtml(manifest: AvatarPartsManifest, avatar: AvatarLoadout): string {
+  const body = manifest.bodies.find((part) => part.id === avatar.bodyId)?.previewPath;
+  const face = manifest.faces.find((part) => part.id === avatar.faceId)?.previewPath;
+  const bottom = previewPath(manifest, 'bottoms', avatar.bottomId);
+  const hair = previewPath(manifest, 'hair', avatar.hairId);
+  const outfit = previewPath(manifest, 'outfits', avatar.outfitId);
+  const accessories = avatar.accessoryIds
+    .filter((id) => id !== 'none')
+    .map((id) => previewPath(manifest, 'accessories', id))
+    .filter(Boolean) as string[];
+
+  const layers = [body, face, bottom, hair, outfit, ...accessories].filter(Boolean) as string[];
+
+  return `
+    <div class="avatar-preview-stage" style="--avatar-accent:${paletteColor(manifest, avatar.paletteId)}">
+      <div class="avatar-preview-glow"></div>
+      <div class="avatar-preview-shadow"></div>
+      ${layers.map((src) => `<img src="${src}" />`).join('')}
+    </div>
+  `;
+}
+
+export function isUiBlockingGameInput(): boolean {
+  return menuOpen || dialogueOpen;
+}
+
+export function setInteractionPrompt(text: string | null): void {
+  const element = document.querySelector<HTMLDivElement>('#interaction-prompt');
+  if (!element) return;
+  element.textContent = text ?? '';
+  element.classList.toggle('hidden', !text);
+}
+export function setDebugCoordinates(x: number, y: number, mapId?: string): void {
+  const el = document.querySelector<HTMLDivElement>('#debug-coordinates');
+  if (!el) return;
+
+  const roundedX = Math.round(x);
+  const roundedY = Math.round(y);
+
+  el.innerHTML = `
+    <div><b>Map:</b> ${mapId ?? '-'}</div>
+    <div><b>Feet X:</b> ${roundedX}</div>
+    <div><b>Feet Y:</b> ${roundedY}</div>
+  `;
+}
+export function setCurrentMap(id: MapId): void {
+  const element = document.querySelector('#hud-map-name');
+  if (element) element.textContent = (maps as any)[id]?.name ?? id;
+}
+
+export function showLogin(): void {
+  root.innerHTML = `
+    <div class="panel login-panel">
+      <h1>CardWorld</h1>
+      <p>Login with Discord to link your bot inventory and enter the social hub.</p>
+      <button id="login-btn">Login with Discord</button>
+      <p class="small">Dev: open with <code>?devUserId=123</code></p>
+    </div>
+  `;
+
+  root.querySelector('#login-btn')?.addEventListener('click', () => {
+    window.location.href = discordLoginUrl();
+  });
+}
+
+export async function showAvatarCreator(me: MeResponse, onComplete: (profile: GameProfile) => void): Promise<void> {
+  const manifest = await loadAvatarManifest();
+  let avatar = normalizeAvatarLoadout(me.profile?.avatar ?? null);
+  let creatorTab: AvatarTab = 'hair';
+
+  root.innerHTML = `
+    <div class="panel avatar-creator-panel original-creator-panel">
+      <div class="avatar-creator-header">
+        <div>
+          <h2>Create Avatar</h2>
+          <p class="small">Choose layered spritesheet parts for your visual avatar.</p>
+        </div>
+        <button id="save-avatar">Enter Social Hub</button>
+      </div>
+
+      <div class="avatar-creator-body">
+        <div class="avatar-preview-column">
+          <div id="avatar-preview"></div>
+          <label class="avatar-name-label">Display name</label>
+          <input id="display-name" value="${esc(me.displayName)}" />
+        </div>
+
+        <div class="avatar-options-column">
+          <div class="avatar-tabs">
+            <button data-tab="hair">Hair</button>
+            <button data-tab="outfits">Outfit</button>
+            <button data-tab="bottoms">Bottom</button>
+            <button data-tab="accessories">Accessory</button>
+            <button data-tab="palettes">Palette</button>
+          </div>
+          <div id="avatar-options" class="avatar-options-grid"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const preview = root.querySelector<HTMLDivElement>('#avatar-preview')!;
+  const options = root.querySelector<HTMLDivElement>('#avatar-options')!;
+  const save = root.querySelector<HTMLButtonElement>('#save-avatar')!;
+  const nameInput = root.querySelector<HTMLInputElement>('#display-name')!;
+  const tabButtons = [...root.querySelectorAll<HTMLButtonElement>('.avatar-tabs button')];
+
+  const drawPreview = () => {
+    preview.innerHTML = avatarPreviewHtml(manifest, avatar);
+  };
+
+  const drawOptions = () => {
+    tabButtons.forEach((button) => {
+      button.classList.toggle('active', button.dataset.tab === creatorTab);
+    });
+
+    if (creatorTab === 'palettes') {
+      options.innerHTML = manifest.palettes.map((palette) => `
+        <button class="avatar-option palette-option ${avatar.paletteId === palette.id ? 'selected' : ''}" data-id="${palette.id}">
+          <span class="palette-swatch" style="background:${palette.primary}"></span>
+          <span>${esc(palette.name)}</span>
+        </button>
+      `).join('');
+    } else {
+      const parts = creatorTab === 'hair'
+        ? manifest.hair
+        : creatorTab === 'outfits'
+          ? manifest.outfits
+          : creatorTab === 'bottoms'
+            ? manifest.bottoms
+            : manifest.accessories;
+
+      const selected = creatorTab === 'hair'
+        ? avatar.hairId
+        : creatorTab === 'outfits'
+          ? avatar.outfitId
+          : creatorTab === 'bottoms'
+            ? avatar.bottomId
+            : avatar.accessoryIds[0] ?? 'none';
+
+      options.innerHTML = parts.map((part) => `
+        <button class="avatar-option ${selected === part.id ? 'selected' : ''}" data-id="${part.id}">
+          <img src="${part.previewPath}" />
+          <span>${esc(part.name)}</span>
+        </button>
+      `).join('');
+    }
+
+    options.querySelectorAll<HTMLButtonElement>('.avatar-option').forEach((button) => {
+      button.addEventListener('click', () => {
+        const id = button.dataset.id ?? '';
+        if (creatorTab === 'hair') avatar = { ...avatar, hairId: id };
+        if (creatorTab === 'outfits') avatar = { ...avatar, outfitId: id };
+        if (creatorTab === 'bottoms') avatar = { ...avatar, bottomId: id };
+        if (creatorTab === 'accessories') avatar = { ...avatar, accessoryIds: [id] };
+        if (creatorTab === 'palettes') avatar = { ...avatar, paletteId: id };
+        drawPreview();
+        drawOptions();
+      });
+    });
+  };
+
+  tabButtons.forEach((button) => {
+    button.addEventListener('click', () => {
+      creatorTab = button.dataset.tab as AvatarTab;
+      drawOptions();
+    });
+  });
+
+  save.addEventListener('click', async () => {
+    const displayName = nameInput.value.trim() || me.displayName;
+    const profile = normalizeProfile(await createOrUpdateProfile({ displayName, avatar }));
+    onComplete(profile);
+  });
+
+  drawPreview();
+  drawOptions();
+}
+
+export function showHud(profile: GameProfile): void {
+  profileState = normalizeProfile(profile);
+
+root.innerHTML = `
+  <div class="panel hud">
+    <div><span class="badge" id="hud-map-name">${esc((maps as any)[profile.currentMapId]?.name ?? 'Town Square')}</span></div>
+    <h3>${esc(profile.displayName)}</h3>
+    <p class="small">WASD/Arrows: Move ・ Shift: Run</p>
+    <p class="small">I: Menu ・ E: Interact</p>
+    <div id="interaction-prompt" class="interaction-prompt hidden"></div>
+  </div>
+
+  <div id="debug-coordinates" class="panel debug-coordinates">
+    <div><b>Map:</b> -</div>
+    <div><b>Feet X:</b> -</div>
+    <div><b>Feet Y:</b> -</div>
+  </div>
+
+  <div id="main-menu" class="panel main-menu hidden"></div>
+  <div id="dialogue-box" class="panel dialogue-box hidden"></div>
+`;
+}
+
+export async function toggleMainMenu(): Promise<void> {
+  if (dialogueOpen) return;
+  menuOpen = !menuOpen;
+  const panel = document.querySelector<HTMLDivElement>('#main-menu')!;
+  panel.classList.toggle('hidden', !menuOpen);
+  if (menuOpen) await renderMenu(activeTab);
+}
+
+function closeMenu(): void {
+  menuOpen = false;
+  document.querySelector('#main-menu')?.classList.add('hidden');
+}
+
+async function renderMenu(tab: MainTab): Promise<void> {
+  activeTab = tab;
+  const panel = document.querySelector<HTMLDivElement>('#main-menu')!;
+
+  panel.innerHTML = `
+    <div class="main-menu-header">
+      <h2>Menu</h2>
+      <button id="menu-close" class="secondary">Close</button>
+    </div>
+    <div class="menu-tabs">
+      <button data-tab="binder">Book Binder</button>
+      <button data-tab="quests">Quests</button>
+      <button data-tab="items">Items</button>
+      <button data-tab="avatar">Avatar</button>
+      <button data-tab="system">System</button>
+    </div>
+    <div id="menu-content" class="menu-content"></div>
+  `;
+
+  panel.querySelector('#menu-close')?.addEventListener('click', closeMenu);
+  panel.querySelectorAll<HTMLButtonElement>('.menu-tabs button').forEach((button) => {
+    button.classList.toggle('active', button.dataset.tab === tab);
+    button.onclick = () => void renderMenu(button.dataset.tab as MainTab);
+  });
+
+  const content = panel.querySelector<HTMLElement>('#menu-content')!;
+  if (tab === 'binder') renderBinder(content, await getInventory());
+  if (tab === 'quests') renderQuests(content);
+  if (tab === 'items') renderItems(content);
+  if (tab === 'avatar') renderAvatarMenu(content);
+  if (tab === 'system') renderSystem(content);
+}
+
+function renderQuests(content: HTMLElement): void {
+  const flags = profileState?.progressFlags ?? [];
+  content.innerHTML = `
+    <h3>Town Facility Tour</h3>
+    <p>Visit each facility and speak to the guide.</p>
+    <div class="quest-list">
+      <div>${flags.includes('learned_card_shop') ? '✓' : '□'} Card Shop - Fubuki</div>
+      <div>${flags.includes('learned_arcade') ? '✓' : '□'} Arcade - Pekora</div>
+      <div>${flags.includes('learned_furniture_shop') ? '✓' : '□'} Furniture Shop - Raden</div>
+      <div>${flags.includes('learned_armor_shop') ? '✓' : '□'} Armor Shop - Noel</div>
+    </div>
+    <p>${questComplete(flags) ? 'Return to A-chan in Town Square.' : 'Keep exploring the town.'}</p>
+  `;
+}
+
+function renderItems(content: HTMLElement): void {
+  const profile = profileState;
+  content.innerHTML = `
+    <h3>Items</h3>
+    <p><b>Arcade Coins:</b> ${profile?.currencies.arcadeCoins ?? 0}</p>
+    <h4>Key Items</h4>
+    ${profile?.keyItems.length
+      ? `<ul>${profile.keyItems.map((item) => `<li>${esc(item.replaceAll('_', ' '))}</li>`).join('')}</ul>`
+      : '<p class="small">No key items yet.</p>'}
+  `;
+}
+
+function renderAvatarMenu(content: HTMLElement): void {
+  const avatar = profileState?.avatar;
+  content.innerHTML = `
+    <h3>Avatar</h3>
+    <p class="small">Wardrobe editing will be connected later.</p>
+    ${avatar ? `
+      <ul>
+        <li>Hair: ${esc(avatar.hairId)}</li>
+        <li>Outfit: ${esc(avatar.outfitId)}</li>
+        <li>Bottom: ${esc(avatar.bottomId)}</li>
+        <li>Accessory: ${esc(avatar.accessoryIds.join(', '))}</li>
+        <li>Palette: ${esc(avatar.paletteId)}</li>
+      </ul>
+    ` : ''}
+  `;
+}
+
+function renderSystem(content: HTMLElement): void {
+  content.innerHTML = '<h3>System</h3><button id="logout">Logout</button>';
+  content.querySelector('#logout')!.addEventListener('click', () => {
+    clearToken();
+    window.location.reload();
+  });
+}
+
+function renderBinder(content: HTMLElement, cards: CardStack[]): void {
+  let page = 0;
+
+  content.innerHTML = `
+    <div class="binder-controls in-menu">
+      <input id="s" placeholder="Search card name..." />
+      <select id="r">${RARITIES.map((rarity) => `<option value="${rarity}">${rarity === 'ALL' ? 'All rarities' : rarity}</option>`).join('')}</select>
+      <select id="co">${COLORS.map((color) => `<option value="${color}">${color === 'all' ? 'All colors' : color}</option>`).join('')}</select>
+      <select id="sort">
+        <option value="rarity">Rarity</option>
+        <option value="newest">Newest</option>
+        <option value="oldest">Oldest</option>
+        <option value="amount">Amount</option>
+        <option value="color">Color</option>
+        <option value="name">Name</option>
+      </select>
+      <label class="binder-check"><input id="multi" type="checkbox" /> 2+ copies</label>
+      <label class="binder-check"><input id="locked" type="checkbox" checked /> show locked</label>
+    </div>
+    <div id="sum" class="binder-summary"></div>
+    <div id="grid" class="binder-grid menu-binder-grid"></div>
+    <div class="binder-pagination">
+      <button id="prev" class="secondary">◀ Prev</button>
+      <span id="pg" class="small"></span>
+      <button id="next" class="secondary">Next ▶</button>
+    </div>
+  `;
+
+  const search = content.querySelector<HTMLInputElement>('#s')!;
+  const rarity = content.querySelector<HTMLSelectElement>('#r')!;
+  const colorFilter = content.querySelector<HTMLSelectElement>('#co')!;
+  const sort = content.querySelector<HTMLSelectElement>('#sort')!;
+  const multi = content.querySelector<HTMLInputElement>('#multi')!;
+  const locked = content.querySelector<HTMLInputElement>('#locked')!;
+  const grid = content.querySelector<HTMLDivElement>('#grid')!;
+  const summary = content.querySelector<HTMLElement>('#sum')!;
+  const pageLabel = content.querySelector<HTMLElement>('#pg')!;
+  const prev = content.querySelector<HTMLButtonElement>('#prev')!;
+  const next = content.querySelector<HTMLButtonElement>('#next')!;
+
+  const getFiltered = () => {
+    const query = search.value.toLowerCase().trim();
+    const result = cards
+      .filter((card) => card.count > 0)
+      .filter((card) => !query || card.name.toLowerCase().includes(query))
+      .filter((card) => rarity.value === 'ALL' || card.rarity === rarity.value)
+      .filter((card) => colorFilter.value === 'all' || cardColor(card) === colorFilter.value)
+      .filter((card) => !multi.checked || card.count >= 2)
+      .filter((card) => locked.checked || !card.locked);
+
+    result.sort((a, b) => {
+      if (sort.value === 'newest') return timeValue(b.lastAcquiredAt) - timeValue(a.lastAcquiredAt);
+      if (sort.value === 'oldest') return timeValue(a.firstAcquiredAt) - timeValue(b.firstAcquiredAt);
+      if (sort.value === 'amount') return b.count - a.count;
+      if (sort.value === 'color') return COLOR_ORDER[cardColor(a)] - COLOR_ORDER[cardColor(b)];
+      if (sort.value === 'name') return a.name.localeCompare(b.name);
+      return rarityRank(b.rarity) - rarityRank(a.rarity) || a.name.localeCompare(b.name);
+    });
+
+    return result;
+  };
+
+  const draw = () => {
+    const result = getFiltered();
+    const pages = Math.max(1, Math.ceil(result.length / PAGE_SIZE));
+    page = Math.max(0, Math.min(page, pages - 1));
+    const slice = result.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+
+    summary.innerHTML = `Showing <b>${result.length}</b> stacks / <b>${result.reduce((sum, card) => sum + card.count, 0)}</b> cards`;
+    pageLabel.textContent = `Page ${page + 1} / ${pages}`;
+    prev.disabled = page <= 0;
+    next.disabled = page >= pages - 1;
+
+    grid.innerHTML = slice.map((card) => `
+      <button class="binder-card">
+        <div class="binder-card-frame">
+          <img src="${cardImageUrl(card)}" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'binder-card-missing',textContent:'No image'}))" />
+        </div>
+        <div class="binder-card-rarity">[${esc(card.rarity)}]</div>
+        <div class="binder-card-name">${esc(card.name)}</div>
+        <div class="binder-card-footer">
+          <span>x${card.count}</span>
+          <span>${cardColor(card)}</span>
+          <span>${card.locked ? '🔒' : ''}</span>
+        </div>
+      </button>
+    `).join('') || '<p>No cards match.</p>';
+  };
+
+  const reset = () => { page = 0; draw(); };
+  [search, rarity, colorFilter, sort, multi, locked].forEach((element) => element.addEventListener('input', reset));
+  [rarity, colorFilter, sort, multi, locked].forEach((element) => element.addEventListener('change', reset));
+
+  prev.onclick = () => { page -= 1; draw(); grid.scrollTo({ top: 0, behavior: 'smooth' }); };
+  next.onclick = () => { page += 1; draw(); grid.scrollTo({ top: 0, behavior: 'smooth' }); };
+
+  draw();
+}
+
+export async function handleNpcInteraction(npc: NpcDef): Promise<void> {
+  if (!profileState || dialogueOpen) return;
+
+  const flags = profileState.progressFlags;
+  let lines: string[] = [];
+  let patch: ProgressPatch = { addFlags: [npc.flag] };
+
+  if (npc.id === 'achan') {
+    if (!flags.includes('talked_to_achan_intro')) {
+      lines = ['Welcome to Town Square!', 'Visit the Card Shop, Arcade, Furniture Shop, and Armor Shop.', 'The guides inside each facility will explain what you can do there.'];
+    } else if (questComplete(flags) && !profileState.keyItems.includes('hq_recommendation_letter')) {
+      lines = ['You visited all of the town facilities. Excellent work!', 'Please take this HQ Recommendation Letter.'];
+      patch = { addFlags: ['completed_town_tour'], addKeyItems: ['hq_recommendation_letter'] };
+    } else {
+      lines = [questComplete(flags) ? 'You have completed the town tour.' : 'Keep visiting the facilities around Town Square.'];
+    }
+  }
+
+  if (npc.id === 'pekora') {
+    lines = ['Welcome to the Arcade, peko!', 'Take these starter arcade coins for when the machines are ready.'];
+    patch = flags.includes('received_arcade_starter_coins')
+      ? { addFlags: ['learned_arcade'] }
+      : { addFlags: ['learned_arcade', 'received_arcade_starter_coins'], currenciesDelta: { arcadeCoins: 1000 } };
+  }
+
+  if (npc.id === 'raden') lines = ['Welcome to the Furniture Shop.', 'Once HQ opens, you will buy furniture and decorate your interior here.'];
+  if (npc.id === 'noel') lines = ['Welcome to the Armor Shop.', 'Armor will help you prepare for expeditions and tougher battles.'];
+  if (npc.id === 'fubuki') lines = ['Welcome to the Card Shop!', 'You will be able to open packs here just like in the Discord bot.'];
+
+  showDialogue(npc.name, lines, async () => {
+    profileState = normalizeProfile(await updateProgress(patch));
+    if (menuOpen) await renderMenu(activeTab);
+  });
+}
+
+function showDialogue(name: string, lines: string[], done: () => void | Promise<void>): void {
+  dialogueOpen = true;
+  let lineIndex = 0;
+  let charIndex = 0;
+  let typing = false;
+  let timer: number | null = null;
+
+  const box = document.querySelector<HTMLDivElement>('#dialogue-box')!;
+  const clear = () => { if (timer !== null) { window.clearInterval(timer); timer = null; } };
+
+  const render = (text: string) => {
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <h3>${esc(name)}</h3>
+      <p class="dialogue-text">${esc(text)}<span class="dialogue-cursor">▾</span></p>
+      <p class="small">Press E / Enter / Space</p>
+      <button id="dn">${lineIndex < lines.length - 1 ? 'Next' : 'Done'}</button>
+    `;
+    box.querySelector('#dn')?.addEventListener('click', () => activeDialogueAdvance?.());
+  };
+
+  const start = () => {
+    clear();
+    charIndex = 0;
+    typing = true;
+    render('');
+    timer = window.setInterval(() => {
+      charIndex += 1;
+      render(lines[lineIndex].slice(0, charIndex));
+      if (charIndex >= lines[lineIndex].length) {
+        clear();
+        typing = false;
+      }
+    }, 24);
+  };
+
+  const finish = () => {
+    clear();
+    typing = false;
+    charIndex = lines[lineIndex].length;
+    render(lines[lineIndex]);
+  };
+
+  const close = async () => {
+    clear();
+    activeDialogueAdvance = null;
+    dialogueOpen = false;
+    box.classList.add('hidden');
+    await done();
+  };
+
+  activeDialogueAdvance = () => {
+    if (typing) { finish(); return; }
+    if (lineIndex < lines.length - 1) { lineIndex += 1; start(); return; }
+    void close();
+  };
+
+  start();
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!dialogueOpen) return;
+  const key = event.key.toLowerCase();
+  if (key === 'e' || key === 'enter' || key === ' ') {
+    event.preventDefault();
+    activeDialogueAdvance?.();
+  }
+});
+
+
+===== apps/web/vite.config.ts =====
+import { defineConfig } from 'vite';
+
+export default defineConfig({ server: { port: 5173 } });
+
+
